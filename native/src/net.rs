@@ -376,13 +376,15 @@ impl<In: Transport> Connector<In> for DeadlineConnector {
 /// Cap a non-final attempt while allowing for one TCP retransmission.
 const ATTEMPT: Duration = Duration::from_millis(2500);
 
-/// Try the other family before more addresses on a silent route. Delegate
-/// each socket to ureq to retain its configuration and shutdown handling.
+/// Try the other family before more addresses on a silent or blocked route,
+/// like `foamy_helper::net::connect_addresses`, while delegating each socket
+/// to ureq (`TcpTransport` is private) to retain its configuration and
+/// shutdown handling.
 #[derive(Debug)]
-struct FallbackConnector(Deadline);
+struct FallbackConnector<C = TcpConnector>(Deadline, C);
 
-impl<In: Transport> Connector<In> for FallbackConnector {
-    type Out = <TcpConnector as Connector<In>>::Out;
+impl<In: Transport, C: Connector<In>> Connector<In> for FallbackConnector<C> {
+    type Out = C::Out;
 
     fn connect(
         &self,
@@ -390,7 +392,7 @@ impl<In: Transport> Connector<In> for FallbackConnector {
         chained: Option<In>,
     ) -> Result<Option<Self::Out>, ureq::Error> {
         if chained.is_some() {
-            return TcpConnector::default().connect(details, chained);
+            return self.1.connect(details, chained);
         }
         let started = Instant::now();
         let budget = *details.timeout.after;
@@ -427,10 +429,9 @@ impl<In: Transport> Connector<In> for FallbackConnector {
                 register_shutdown: details.register_shutdown.clone(),
                 ..*details
             };
-            match TcpConnector::default().connect(&single, None) {
-                Err(error @ ureq::Error::Timeout(_)) => last = Some(error),
-                Err(ureq::Error::Io(error)) if elsewhere(&error) => {
-                    last = Some(ureq::Error::Io(error));
+            match self.1.connect(&single, None) {
+                Err(error @ (ureq::Error::Timeout(_) | ureq::Error::Io(_))) => {
+                    last = Some(error);
                 }
                 done => return done,
             }
@@ -441,16 +442,6 @@ impl<In: Transport> Connector<In> for FallbackConnector {
         Err(last
             .unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::ConnectionRefused).into()))
     }
-}
-
-/// A failure of this address only: another one may still connect. The same
-/// kinds ureq moves on for.
-fn elsewhere(error: &std::io::Error) -> bool {
-    use std::io::ErrorKind::*;
-    matches!(
-        error.kind(),
-        ConnectionRefused | HostUnreachable | NetworkUnreachable | AddrNotAvailable
-    )
 }
 
 /// The resolver's addresses with the families alternating, starting with
@@ -552,8 +543,20 @@ impl Client {
         proxy: Result<Option<Proxy>, TrainError>,
         resolver: impl Resolver,
     ) -> Client {
+        Self::with_parts(endpoint, proxy, resolver, TcpConnector::default())
+    }
+
+    fn with_parts<C>(
+        endpoint: Endpoint,
+        proxy: Result<Option<Proxy>, TrainError>,
+        resolver: impl Resolver,
+        tcp: C,
+    ) -> Client
+    where
+        C: Connector<<ConnectProxyConnector as Connector<()>>::Out>,
+    {
         let deadline = Deadline::default();
-        let agent = proxy.map(|proxy| Client::agent(&endpoint, proxy, &deadline, resolver));
+        let agent = proxy.map(|proxy| Client::agent(&endpoint, proxy, &deadline, resolver, tcp));
         Client {
             endpoint,
             agent,
@@ -561,14 +564,19 @@ impl Client {
         }
     }
 
-    fn agent(
+    fn agent<C>(
         endpoint: &Endpoint,
         proxy: Option<Proxy>,
         deadline: &Deadline,
         resolver: impl Resolver,
-    ) -> Agent {
+        tcp: C,
+    ) -> Agent
+    where
+        C: Connector<<ConnectProxyConnector as Connector<()>>::Out>,
+    {
         let mut config = Agent::config_builder()
             .http_status_as_error(false)
+            .https_only(endpoint.https)
             .max_redirects(10)
             .user_agent(USER_AGENT)
             .accept_encoding(AutoHeaderValue::None)
@@ -585,7 +593,7 @@ impl Client {
         // the deadline between the socket and everything layered on it.
         let connector =
             ().chain(ConnectProxyConnector::default())
-                .chain(FallbackConnector(deadline.clone()))
+                .chain(FallbackConnector(deadline.clone(), tcp))
                 .chain(DeadlineConnector(deadline.clone()))
                 .chain(RustlsConnector::default());
         Agent::with_parts(config.build(), connector, resolver)
@@ -653,7 +661,8 @@ fn classify(error: ureq::Error) -> TrainError {
         ureq::Error::BodyExceedsLimit(_) => INVALID,
         ureq::Error::StatusCode(_)
         | ureq::Error::TooManyRedirects
-        | ureq::Error::RedirectFailed => HTTP,
+        | ureq::Error::RedirectFailed
+        | ureq::Error::RequireHttpsOnly(_) => HTTP,
         _ => NETWORK,
     }
 }
@@ -916,6 +925,53 @@ mod tests {
                 assert!(
                     elapsed < Duration::from_millis(expected),
                     "IPv4 reached after {elapsed:?} with an overall budget of {limit} ms"
+                );
+            }
+        }
+
+        #[derive(Debug)]
+        struct RejectIpv6(std::io::ErrorKind);
+
+        impl<In: Transport> Connector<In> for RejectIpv6 {
+            type Out = <TcpConnector as Connector<In>>::Out;
+
+            fn connect(
+                &self,
+                details: &ConnectionDetails,
+                chained: Option<In>,
+            ) -> Result<Option<Self::Out>, ureq::Error> {
+                if chained.is_none() && details.addrs.iter().any(SocketAddr::is_ipv6) {
+                    return Err(std::io::Error::from(self.0).into());
+                }
+                TcpConnector::default().connect(details, chained)
+            }
+        }
+
+        #[test]
+        fn prohibited_or_reset_ipv6_falls_back_to_ipv4() {
+            use std::io::ErrorKind::{ConnectionReset, PermissionDenied};
+            let v6: SocketAddr = "[::1]:9".parse().unwrap();
+            for kind in [PermissionDenied, ConnectionReset] {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let v4 = listener.local_addr().unwrap();
+                let url = format!("http://{v4}");
+                std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    read_head(&mut stream).unwrap();
+                    stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                        .unwrap();
+                });
+                let client = Client::with_parts(
+                    loopback(&url).unwrap(),
+                    Ok(None),
+                    Fixed(vec![v6, v6, v4]),
+                    RejectIpv6(kind),
+                );
+                assert_eq!(
+                    client.request_json(&url, None, Duration::from_secs(3)),
+                    Ok(Object::new()),
+                    "{kind:?} on IPv6 must fall back to IPv4"
                 );
             }
         }

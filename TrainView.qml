@@ -37,10 +37,12 @@ Column {
     return !root.next || d.id !== root.next.id
   })
   readonly property bool unconfigured: report.status === "unconfigured"
-  // The hero's late text is on the band: measured on its strongest tint, the
-  // wash's start colour under the full trailing-corner glow, so it reads
-  // wherever the row puts it.
-  readonly property color warningText: FoamyPalette.onSurface(FoamyPalette.warning, Qt.tint(FoamyPalette.bandFill, FoamyPalette.bandGlow))
+  // The hero's late text and Choose stations action sit on the band:
+  // measured on its strongest tint, the wash's start colour under the full
+  // trailing-corner glow, so they read wherever the row puts them.
+  readonly property color bandSurface: Qt.tint(FoamyPalette.bandFill, FoamyPalette.bandGlow)
+  readonly property color warningText: FoamyPalette.onSurface(FoamyPalette.warning, bandSurface)
+  readonly property Item refreshAction: footer.refreshButton
 
   function formatNumber(value) {
     return FoamyI18n.number(value, 0)
@@ -273,7 +275,7 @@ Column {
           anchors.horizontalCenter: parent.horizontalCenter
           iconName: "settings"
           label: FoamyI18n.t("Choose stations")
-          foreground: Commons.Color.accent
+          foreground: FoamyPalette.onSurface(Commons.Color.accent, Qt.tint(root.bandSurface, FoamyPalette.hoverFill))
           hasCursor: root.cursorKey === "choose"
           cursorByKeys: root.cursorByKeys
           onHoveredChanged: if (hovered)
@@ -292,8 +294,8 @@ Column {
     width: parent.width
     padding: FoamyStyle.padding
     topPadding: FoamyStyle.sectionGap
-    // The footer row is last: as far above the bottom as under its hairline.
-    bottomPadding: spacing
+    // FoamyPanelFooter centres its row between its hairline and bottom edge.
+    bottomPadding: 0
     spacing: FoamyStyle.font.heading
     readonly property real innerWidth: width - padding * 2
 
@@ -432,42 +434,21 @@ Column {
       }
     }
 
-    Rectangle {
+    FoamyPanelFooter {
+      id: footer
       width: details.innerWidth
-      height: 1
-      color: FoamyPalette.divider
-    }
-
-    RowLayout {
-      width: details.innerWidth
-      spacing: FoamyStyle.gap
-      TrainText {
-        text: "Entur"
-        color: FoamyPalette.secondaryText
-        font.pixelSize: FoamyStyle.font.bodySmall
-        wrapMode: Text.NoWrap
-      }
-      TrainText {
-        Layout.fillWidth: true
-        horizontalAlignment: Text.AlignRight
-        text: root.report.updatedAt > 0 ? root.updatedText() : ""
-        color: FoamyPalette.secondaryText
-        font.pixelSize: FoamyStyle.font.bodySmall
-      }
-      FoamyAction {
-        id: refreshAction
-        objectName: "refreshAction"
-        iconName: "refresh-cw"
-        tooltipText: FoamyI18n.t(root.loading ? "Refreshing…" : "Refresh")
-        foreground: FoamyPalette.secondaryText
-        spinning: root.loading
-        actionEnabled: !root.loading && !root.routeBusy
-        hasCursor: root.cursorKey === "refresh"
-        cursorByKeys: root.cursorByKeys
-        onHoveredChanged: if (hovered)
+      source: "Entur"
+      status: root.report.updatedAt > 0 ? root.updatedText() : ""
+      refreshing: root.loading
+      refreshEnabled: !root.routeBusy
+      refreshHasCursor: root.cursorKey === "refresh"
+      cursorByKeys: root.cursorByKeys
+      refreshButton.objectName: "refreshAction"
+      onRefreshHovered: function (hovered) {
+        if (hovered)
           root.stopHovered("refresh")
-        onClicked: root.refreshRequested()
       }
+      onRefreshClicked: root.refreshRequested()
     }
   }
 }

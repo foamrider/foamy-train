@@ -42,6 +42,8 @@ import "plugin/tests/Fixtures.js" as Fixtures
 ShellRoot {
   id: shell
   function check(ok, what) { console.log((ok ? "FOAMY OK " : "FOAMY FAIL ") + what) }
+  property int settingsCalls: 0
+  property int refreshCalls: 0
   FloatingWindow {
     visible: true; implicitWidth: 420; implicitHeight: 640
     Train.TrainBody {
@@ -53,6 +55,8 @@ ShellRoot {
       departures: Model.upcoming(report, nowEpoch, false)
       next: Model.next(departures)
       route: Fixtures.route
+      onSettingsRequested: shell.settingsCalls++
+      onRefreshRequested: shell.refreshCalls++
     }
   }
   readonly property Item view: body.scroller.contentItem.children[0]
@@ -98,8 +102,21 @@ ShellRoot {
   Component.onCompleted: wait.waitFor(function() { return shell.view && shell.view.stops.length === 3 }, 15000, function(ok) {
     var quit = function() { console.log("FOAMY DONE"); Qt.quit() }
     if (!ok) return quit()
-    stops(); pointer(); keyboard(); vanished(); keysBorder(quit)
+    stops(); shortcuts(); pointer(); keyboard(); vanished(); keysBorder(quit)
   }, "the popup body lays out its stops")
+  function shortcuts() {
+    shell.settingsCalls = 0
+    shell.refreshCalls = 0
+    body.textKey("s", Qt.ControlModifier)
+    body.textKey("s", Qt.AltModifier)
+    body.textKey("r", Qt.MetaModifier)
+    check(shell.settingsCalls === 0 && shell.refreshCalls === 0,
+          "modified letter keys do not trigger s/r shortcuts: " + shell.settingsCalls + "/" + shell.refreshCalls)
+    body.textKey("s", Qt.NoModifier)
+    body.textKey("r", Qt.NoModifier)
+    check(shell.settingsCalls === 1 && shell.refreshCalls === 1,
+          "plain s and r trigger settings and refresh: " + shell.settingsCalls + "/" + shell.refreshCalls)
+  }
   function stops() {
     check(shell.view.stops.join(",") === "swap,settings,refresh", "stops are swap, settings (⋯), refresh: " + shell.view.stops.join(","))
     var before = shell.view.stops

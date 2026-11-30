@@ -378,6 +378,17 @@ ShellRoot {
     for (var i = 0; i < item.children.length; i++) list = list.concat(shown(item.children[i]))
     return list
   }
+  // The first shown item under `item` with exact `text`.
+  function findText(item, text) {
+    if (item.visible && item.text === text) return item
+    for (var i = 0; i < item.children.length; i++) { var found = findText(item.children[i], text); if (found) return found }
+    return null
+  }
+  function searchPart(prop) {
+    for (var i = 0; i < search.resources.length; i++)
+      if (search.resources[i][prop] !== undefined) return search.resources[i]
+    return null
+  }
   // A typed name finds no station, then a paste fails (the clipboard holds
   // no text: main() makes the wl-paste stand-in fail). The line under the
   // field shows the paste's error, not the older search message.
@@ -386,6 +397,10 @@ ShellRoot {
     shell.startSearch("Xyzzy")
     when(function() { return !search.inFlight }, "the search that finds no station ends", function() {
       check(shown(search).indexOf("No stations found.") >= 0, "a search that finds no station says so: " + shown(search).join(" | "))
+      var emptyLine = findText(search, "No stations found.")
+      check(emptyLine !== null && emptyLine.color.toString() === FoamyPalette.mutedText.toString()
+            && emptyLine.Accessible.role !== Accessible.AlertMessage,
+            "No stations found uses mutedText without AlertMessage: " + (emptyLine ? emptyLine.color + "/" + emptyLine.Accessible.role : "missing"))
       // A paste lands only in a field with the focus, in the active window.
       var window = search.Window.window
       window.requestActivate()
@@ -398,11 +413,75 @@ ShellRoot {
   function stepPasteFails() {
     search.input.requestPaste(false)
     when(function() { return !search.input.pasteRunning }, "the failed paste ends", function() {
-      var texts = shown(search)
-      check(texts.indexOf("Could not paste clipboard text. Copy plain text and try again.") >= 0 && texts.indexOf("No stations found.") < 0,
+      var pasteMsg = "Could not paste clipboard text. Copy plain text and try again."
+      var texts = shown(search), errLine = findText(search, pasteMsg)
+      check(texts.indexOf(pasteMsg) >= 0 && texts.indexOf("No stations found.") < 0,
             "a failed paste shows its error under the station field, not the older search message: " + texts.join(" | ")
             + " (the field's paste error: " + search.input.pasteError + ")")
-      when(function() { return find(pane, "scheduleSunday") !== null }, "the settings page lists the schedule days", step12)
+      check(errLine !== null && Qt.colorEqual(errLine.color, FoamyPalette.onSurface(FoamyPalette.error))
+            && errLine.Accessible.role === Accessible.AlertMessage,
+            "a paste error uses onSurface(error) and AlertMessage: " + (errLine ? errLine.color + "/" + errLine.Accessible.role : "missing"))
+      stepSearchLifecycle()
+    })
+  }
+  // StationSearch lifecycle: hiding stops debounce and any running helper
+  // without reporting an error; a search finishing while debounce runs leaves
+  // debounce to run once; Enter stops debounce, runs a pending query at once,
+  // and does not re-run an already-loaded query or drop result focus.
+  function stepSearchLifecycle() {
+    var deb = searchPart("interval"), proc = searchPart("command")
+    search.pluginDir = Quickshell.env("FOAMY_TRAIN_FAKE_LIFECYCLE_SEARCH")
+    search.input.text = "Hidden"
+    search.input.textEdited()
+    check(deb !== null && deb.running && search.searching, "typing starts the station search debounce")
+    search.visible = false
+    check(!deb.running && !search.searching, "hiding StationSearch stops debounce: " + deb.running + "/" + search.searching)
+    search.visible = true
+    search.input.text = "Oslo slow"
+    search.input.textEdited()
+    search.input.accepted()
+    check(!deb.running && search.inFlight, "Enter stops debounce and starts a pending search: " + deb.running + "/" + search.inFlight)
+    when(function() { return proc.running }, "the slow station search process starts", function() {
+      search.visible = false
+      check(!search.inFlight && !search.searching && search.error === "",
+            "hiding StationSearch cancels an in-flight search cleanly: " + search.inFlight + "/" + search.searching + "/" + search.error)
+      when(function() { return !proc.running }, "hiding StationSearch stops the running search process", function() {
+        search.visible = true
+        search.input.text = "Os"
+        search.input.textEdited()
+        search.input.accepted()
+        search.input.text = "Osl"
+        search.input.textEdited()
+        check(deb.running && search.inFlight, "editing while a search runs restarts debounce")
+        when(function() { return !search.inFlight }, "the superseded 'Os' search finishes", function() {
+          // Wait one event-loop turn so any queued Qt.callLater(runSearch) would have fired.
+          Qt.callLater(function() {
+            check(deb.running && !search.inFlight && search.searching,
+                  "finishing a superseded search while debounce runs does not fire an un-debounced query: "
+                  + deb.running + "/" + search.inFlight + "/" + search.searching)
+            when(function() { return !deb.running && !search.inFlight && !search.searching }, "debounced 'Osl' search finishes", function() {
+              var first = find(search, "stationResult")
+              check(search.results.length === 8 && first !== null, "debounced 'Osl' search loaded results: " + search.results.length)
+              if (first) first.forceActiveFocus()
+              when(function() { return !first || first.activeFocus }, "first station result takes focus", function() {
+                search.input.accepted()
+                check(!deb.running && !search.inFlight && !search.searching && first && first.activeFocus,
+                      "Enter on an already-loaded query neither re-runs it nor drops result focus: "
+                      + search.inFlight + "/" + (first ? first.activeFocus : false))
+                search.input.text = "Bergen"
+                search.input.textEdited()
+                check(deb.running, "typing Bergen starts debounce")
+                search.input.accepted()
+                check(!deb.running && search.inFlight, "Enter on Bergen stops debounce and starts immediately")
+                when(function() { return !search.inFlight && !search.searching }, "Bergen search finishes", function() {
+                  check(search.results.length === 8, "Bergen search loaded results: " + search.results.length)
+                  when(function() { return find(pane, "scheduleSunday") !== null }, "the settings page lists the schedule days", step12)
+                })
+              })
+            })
+          })
+        })
+      })
     })
   }
   // The schedule rows: popup text labels, the switch and the time fields
@@ -732,7 +811,7 @@ ShellRoot {
 """
 
 
-def fake_search(directory, count=40):
+def fake_search(directory, count=40, delays=None):
     """A plugin directory whose helper (either arch) answers every search
     with `count` valid stations and appends its arguments, one per line, to
     `directory`/argv."""
@@ -741,11 +820,21 @@ def fake_search(directory, count=40):
         for n in range(1, count + 1)
     ]
     reply = json.dumps({"status": "ok", "stations": stations})
+    delay_cases = ""
+    for arg, seconds in (delays or {}).items():
+        delay_cases += f'  "{arg}") sleep {seconds} ;;\n'
+    wait_block = f'case "$1" in\n{delay_cases}esac\n' if delay_cases else ""
     for arch in ("x86_64", "aarch64"):
         helper = directory / "bin" / arch / "foamy-train-helper"
         helper.parent.mkdir(parents=True)
         helper.write_text(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '" + str(directory / "argv") + "'\ncat <<'EOF'\n" + reply + "\nEOF\n"
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '"
+            + str(directory / "argv")
+            + "'\n"
+            + wait_block
+            + "cat <<'EOF'\n"
+            + reply
+            + "\nEOF\n"
         )
         helper.chmod(0o755)
     return directory
@@ -814,6 +903,9 @@ def main():
     run.env["FOAMY_TRAIN_ENTUR_URL"] = "http://entur.invalid"
     run.env["FOAMY_TRAIN_FAKE_SEARCH"] = str(fake_search(run.base / "fake-search"))
     run.env["FOAMY_TRAIN_FAKE_EMPTY_SEARCH"] = str(fake_search(run.base / "fake-empty-search", count=0))
+    run.env["FOAMY_TRAIN_FAKE_LIFECYCLE_SEARCH"] = str(
+        fake_search(run.base / "fake-lifecycle-search", delays={"--search=Oslo slow": 5, "--search=Os": 0.15})
+    )
     # A paste reads the kit's wl-paste stand-in, never the real clipboard. It
     # fails, as wl-paste does when the clipboard holds no text (an image).
     run.env.update(harness.hostenv.clipboard_fakes(run.base / "clipboard", run.env))
@@ -836,6 +928,14 @@ def main():
     if received != ["--search=-x $(id)"]:
         run.ok = False
         print(f"the fake search helper received {received}, expected ['--search=-x $(id)']")
+    lifecycle_argv = run.base / "fake-lifecycle-search" / "argv"
+    lifecycle = lifecycle_argv.read_text().splitlines() if lifecycle_argv.exists() else []
+    non_slow = [line for line in lifecycle if line != "--search=Oslo slow"]
+    if non_slow != ["--search=Os", "--search=Osl", "--search=Bergen"]:
+        run.ok = False
+        print(
+            f"station search lifecycle queries {lifecycle}, expected ['--search=Os', '--search=Osl', '--search=Bergen']"
+        )
     # Nothing in the run may reach a host command (the harness stubs them).
     hosts = run.host_commands()
     if hosts:

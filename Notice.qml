@@ -54,7 +54,7 @@ FoamyCursorSurface {
         Layout.preferredHeight: FoamyStyle.iconSize
         // Information notices keep the announcement (megaphone) shape.
         name: root.notice.kind === "info" ? "megaphone" : root.cancelled ? "cancelled" : "warning"
-        color: root.notice.kind === "info" ? Commons.Color.accent : root.cancelled ? FoamyPalette.onSurface(Commons.Color.urgent, root.iconSurface) : FoamyPalette.onSurface(FoamyPalette.warning, root.iconSurface)
+        color: FoamyPalette.onSurface(root.notice.kind === "info" ? Commons.Color.accent : root.cancelled ? Commons.Color.urgent : FoamyPalette.warning, root.iconSurface)
       }
       TrainText {
         Layout.fillWidth: true

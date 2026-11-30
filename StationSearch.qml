@@ -18,7 +18,11 @@ Column {
   // keeps that many; Model.stations applies the same limit to each reply).
   property var results: []
   property string error: ""
+  property bool noResults: false
   property string requestedText: ""
+  property string requestedPluginDir: ""
+  property string loadedText: ""
+  property string loadedPluginDir: ""
   property int revision: 0
   property int requestedRevision: 0
   property bool searching: false
@@ -28,11 +32,19 @@ Column {
   property var deadline: ["timeout", "--kill-after=2s", "18s"]
   property alias input: input
   signal changed
+  function cancelSearch() {
+    debounce.stop()
+    inFlight = false
+    searching = false
+    process.running = false
+  }
   function selectStation(value) {
     selected = value
     input.text = value ? value.name : ""
     results = []
     error = ""
+    noResults = false
+    loadedText = ""
     revision++
     searching = false
     debounce.stop()
@@ -43,13 +55,26 @@ Column {
     input.focusInput()
   }
   function runSearch() {
-    if (process.running)
-      return
-    if (input.text.trim().length < 2 || selected) {
+    if (!visible || input.text.trim().length < 2 || selected) {
+      debounce.stop()
       searching = false
       return
     }
+    if (loadedText !== "" && input.text === loadedText && pluginDir === loadedPluginDir) {
+      debounce.stop()
+      searching = false
+      return
+    }
+    debounce.stop()
+    if (process.running) {
+      searching = true
+      return
+    }
+    searching = true
+    noResults = false
+    error = ""
     requestedText = input.text
+    requestedPluginDir = pluginDir
     requestedRevision = revision
     // `--search=` keeps a query that starts with "-" from parsing as an option.
     process.command = deadline.concat(FoamyNative.command(pluginDir, "foamy-train-helper", ["--search=" + requestedText]))
@@ -64,8 +89,10 @@ Column {
       return
     root.inFlight = false
     // A completed search may belong to a replaced query or a selected result.
+    // While debounce runs, let its timer start the next search once.
     if (root.requestedRevision !== root.revision) {
-      Qt.callLater(root.runSearch)
+      if (!debounce.running)
+        Qt.callLater(root.runSearch)
       return
     }
     root.searching = false
@@ -87,12 +114,17 @@ Column {
         return
       }
       var stations = Model.stations(data)
+      root.loadedText = root.requestedText
+      root.loadedPluginDir = root.requestedPluginDir
       root.results = stations
-      root.error = stations.length ? "" : FoamyI18n.t("No stations found.")
+      root.error = ""
+      root.noResults = stations.length === 0
     } catch (e) {
       root.error = FoamyI18n.t("Station search failed. Try again.")
     }
   }
+  onVisibleChanged: if (!visible)
+    cancelSearch()
   spacing: FoamyStyle.gapSmall
   TrainText {
     text: root.label
@@ -111,15 +143,23 @@ Column {
       root.selected = null
       root.results = []
       root.error = ""
+      root.noResults = false
+      root.loadedText = ""
       root.revision++
       root.searching = text.trim().length >= 2
-      debounce.restart()
+      if (root.searching)
+        debounce.restart()
+      else
+        debounce.stop()
       root.changed()
     }
+    onAccepted: root.runSearch()
     // A failed paste is newer than the last search's message: the line below
     // the field shows the paste's error instead.
-    onPasteErrorChanged: if (pasteError !== "")
+    onPasteErrorChanged: if (pasteError !== "") {
       root.error = ""
+      root.noResults = false
+    }
     onKeyPressed: function (event) {
       if (event.key === Qt.Key_Down && resultRepeater.count > 0) {
         resultRepeater.itemAt(0).forceActiveFocus()
@@ -127,12 +167,14 @@ Column {
       }
     }
   }
+  readonly property bool hasError: !searching && (error !== "" || input.pasteError !== "")
   TrainText {
-    visible: root.searching || root.error !== "" || input.pasteError !== ""
+    visible: root.searching || root.hasError || root.noResults
     width: parent.width
-    text: root.searching ? FoamyI18n.t("Searching…") : root.error !== "" ? root.error : FoamyI18n.t(input.pasteError)
-    color: root.searching ? FoamyPalette.mutedText : FoamyPalette.onSurface(FoamyPalette.error)
+    text: root.searching ? FoamyI18n.t("Searching…") : root.error !== "" ? root.error : input.pasteError !== "" ? FoamyI18n.t(input.pasteError) : FoamyI18n.t("No stations found.")
+    color: root.hasError ? FoamyPalette.onSurface(FoamyPalette.error) : FoamyPalette.mutedText
     font.pixelSize: FoamyStyle.font.bodySmall
+    Accessible.role: root.hasError ? Accessible.AlertMessage : Accessible.StaticText
   }
   Repeater {
     id: resultRepeater

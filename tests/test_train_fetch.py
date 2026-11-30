@@ -888,6 +888,22 @@ class TlsProxyTests(unittest.TestCase):
         self.assertEqual(self.helper.fetch("--force")["status"], "ok")
         self.assertEqual(self.proxy.seen(), [])
 
+    def test_https_redirect_to_http_is_refused(self):
+        plain = FakeEntur()
+        self.addCleanup(plain.close)
+        plain.fallback[GEOCODER_PATH] = Reply({"features": [feature("NSR:StopPlace:8", "Downgraded")]})
+        self.entur.stations(Reply({}, status=302, headers={"Location": f"{plain.url}{GEOCODER_PATH}?q=downgraded"}))
+        self.entur.plan(Reply({}, status=307, headers={"Location": f"{plain.url}{API_PATH}"}))
+        self.assertEqual(self.search().get("errorCode"), "http_error")
+        self.assertEqual(self.helper.fetch("--force").get("errorCode"), "http_error")
+        self.assertEqual(plain.requests, [])
+        moved = f"{self.entur.url}{GEOCODER_PATH}?q=moved&limit=8&stopPlaceTypes=railStation"
+        self.entur.stations(
+            Reply({}, status=302, headers={"Location": moved}),
+            {"features": [feature("NSR:StopPlace:9", "MovedSecure")]},
+        )
+        self.assertEqual(self.search()["stations"][0]["name"], "MovedSecure")
+
     def test_untrusted_certificate_is_a_network_error(self):
         self.assertEqual(self.search(SSL_CERT_FILE=None)["errorCode"], "network_error")
         self.assertEqual(self.entur.requests, [])

@@ -1,4 +1,4 @@
-# foamy-kit 0.17.1 ea5ce2a3d15bad0168b8a1bcbd51a79db7768b4df485c771d3e6499e914af8a9 — do not edit; change foamy-kit and run sync
+# foamy-kit 0.17.1 f1722a78a206e1ecb41c3200e8b7db0cedf763a656b17f13d8eacfa96e144daa — do not edit; change foamy-kit and run sync
 FoamyAction 1.0 FoamyAction.qml
 FoamyButton 1.0 FoamyButton.qml
 FoamyClickAway 1.0 FoamyClickAway.qml
@@ -19,6 +19,7 @@ FoamyMenuItem 1.0 FoamyMenuItem.qml
 singleton FoamyMotion 1.0 FoamyMotion.qml
 FoamyNumberField 1.0 FoamyNumberField.qml
 singleton FoamyPalette 1.0 FoamyPalette.qml
+FoamyPanelFooter 1.0 FoamyPanelFooter.qml
 FoamyPopup 1.0 FoamyPopup.qml
 FoamyPopupCard 1.0 FoamyPopupCard.qml
 FoamyPrefsQueue 1.0 FoamyPrefsQueue.qml

@@ -38,6 +38,7 @@ Rectangle {
       width: parent.width
       spacing: FoamyStyle.gapLarge
       Rectangle {
+        id: lineBadge
         Layout.preferredWidth: Math.max(Style.space(34), lineLabel.implicitWidth + FoamyStyle.gapLarge)
         Layout.preferredHeight: Style.space(25)
         radius: FoamyStyle.radius
@@ -46,7 +47,7 @@ Rectangle {
           id: lineLabel
           anchors.centerIn: parent
           text: root.departure.line
-          color: Commons.Color.accent
+          color: FoamyPalette.onSurface(Commons.Color.accent, Qt.tint(root.cardFill, lineBadge.color))
           font.pixelSize: FoamyStyle.font.bodySmall
           wrapMode: Text.NoWrap
         }

@@ -12,9 +12,9 @@ How the lists are made:
 
 ## `foamy-train-helper`
 
-- `bin/aarch64/foamy-train-helper`: sha256 `0d24072bcff0fc0196b606acc2973ebfbd503d18ce44d2e5a04b6c4b769092a8`
-- `bin/x86_64/foamy-train-helper`: sha256 `7f783dd4530e09a13a0f888dbd15d39434671616514e2bdd55227cc6c4369b6a`
-- `native/native.pin`: source `de6a32c0764b318ddde9b6157f3a1fc41a71e4cadb5512ab6c1cbcf824318c2b`, toolchain 1.99.1
+- `bin/aarch64/foamy-train-helper`: sha256 `c185171f2642d8564f4c35cf391f3a85da03907f3d5dad44bcb764cf4c7ec117`
+- `bin/x86_64/foamy-train-helper`: sha256 `fc6db45d49e8c71096d904ee2321ef95470e82d77018e1ee4c86e223cd53aa66`
+- `native/native.pin`: source `46b46b3f42f9fcbb0cc37196d6bf535a473b1f4e952c305df490fced7806f1d4`, toolchain 1.99.1
 
 ### Crates linked into `foamy-train-helper`
 

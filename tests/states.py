@@ -168,6 +168,21 @@ ShellRoot {
     check(has(body, "Next to Lillestrøm") && has(body, "Following departures") && has(body, "Updated just now")
           && has(body, "11") && has(body, "min") && none(body, "Cancelled"), "popup, normal: " + texts(body).join(" | "))
     check(stops() === "swap,settings,refresh", "popup, normal: stops " + stops())
+    var footerStatus = find(body, "foamyFooterStatus"), refreshBtn = find(body, "refreshAction")
+    var details = find(body, "departureDetails")
+    var footer = footerStatus ? ancestor(footerStatus, function(i) { return i.source !== undefined && i.refreshButton !== undefined }) : null
+    var divider = null
+    if (footer) walk(footer, function(i) { if (!divider && i.visible && i.height === 1) divider = i })
+    var line = refreshBtn ? refreshBtn.parent : null
+    var gapAbove = footer && divider && line ? line.y - (divider.y + divider.height) : -1
+    var gapBelow = footer && details && line ? details.height - (footer.y + line.y + line.height) : -2
+    check(!!footer && footer.source === "Entur" && footerStatus.text === "Updated just now"
+          && Math.abs(gapAbove - FoamyStyle.gapLarge) < 0.5 && Math.abs(gapAbove - gapBelow) < 0.5,
+          "popup, footer is FoamyPanelFooter centred between hairline and bottom: above " + gapAbove + ", below " + gapBelow)
+    body.routeSaving = true
+    check(!!refreshBtn && !refreshBtn.actionEnabled, "popup, footer disables Refresh while routeSaving")
+    body.routeSaving = false
+    check(!!refreshBtn && refreshBtn.actionEnabled, "popup, footer enables Refresh when idle")
 
     var view = show("delayed")
     check(has(body, "· 3 min late"), "popup, delayed: the next train says 3 min late")
@@ -229,8 +244,9 @@ ShellRoot {
     return item
   }
   function reads(item, under, what) {
-    var ratio = FoamyPalette.contrastRatio(item.color, under)
-    check(ratio >= 4.5, "ink, " + what + ": " + item.color + " on " + under + " reads " + ratio.toFixed(2) + ":1 (4.5:1 needed)")
+    var drawn = Qt.color(under.toString())
+    var ratio = FoamyPalette.contrastRatio(Qt.color(item.color.toString()), drawn)
+    check(ratio >= 4.5, "ink, " + what + ": " + item.color + " on " + drawn + " reads " + ratio.toFixed(2) + ":1 (4.5:1 needed)")
   }
   // As reads(), but a colour the kit stepped as far as it goes (1.7 times,
   // FoamyPalette.onSurface) passes under 4.5:1: in the light theme the
@@ -272,7 +288,7 @@ ShellRoot {
     var notice = shown(function(i) { return i.notice !== undefined && i.cursorKey === key })[0]
     var icon = null
     if (notice)
-      walk(notice, function(i) { if (!icon && i.visible && (i.name === "warning" || i.name === "cancelled")) icon = i })
+      walk(notice, function(i) { if (!icon && i.visible && (i.name === "warning" || i.name === "cancelled" || i.name === "megaphone")) icon = i })
     check(!!icon, "ink: " + what + " has a status icon")
     if (!icon) return then()
     var before = copy(icon.color)
@@ -311,23 +327,43 @@ ShellRoot {
     check(found.length === 1, "ink: one Cancelled label in incidents, found " + found.length)
     if (found.length === 1)
       reads(found[0], Qt.tint(cardSurface(found[0]), found[0].parent.color), "Cancelled on its pill")
+    var lines = shown(function(i) { return (i.text === "R10" || i.text === "R11") && cardOf(i) })
+    check(lines.length > 0, "ink: line badges on cards in incidents")
+    for (var j = 0; j < lines.length; j++)
+      reads(lines[j], Qt.tint(cardSurface(lines[j]), lines[j].parent.color), "line badge on its pill")
     var onTime = shown(function(i) { return i.text === "· On time" && cardOf(i) })
     check(onTime.length > 0, "ink: an on-time text on a card in incidents")
     for (var i = 0; i < onTime.length; i++) reads(onTime[i], cardSurface(onTime[i]), "on-time text on its card")
     noticeIcon("dep/c/withdrawn", cardSurface, "cancelled notice icon on its card", function() {
-      show("offline")
-      var note = shown(function(i) { return i.Accessible.role === Accessible.AlertMessage && i.text.indexOf("Cached times") === 0 })
-      check(note.length === 1, "ink: the stale-data note shows in offline, found " + note.length)
-      if (note.length === 1) reads(note[0], Qt.tint(FoamyPalette.background, note[0].parent.color), "stale-data note on its tint")
+      noticeIcon("dep/d/short", cardSurface, "info notice icon on its card", function() {
+        show("route")
+        noticeIcon("route/station", function() { return FoamyPalette.background }, "route info notice icon", function() {
+          show("unconfigured")
+          var choose = shown(function(i) { return i.label === "Choose stations" })[0]
+          var band = find(body, "heroBand"), paint = null
+          walk(band, function(i) { if (!paint && i.fill !== undefined && i.fillEnd !== undefined && i.glow !== undefined) paint = i })
+          check(!!choose && !!paint, "ink: Choose stations action shows on the band in unconfigured")
+          if (choose && paint) {
+            var bandUnder = Qt.tint(paint.fill, paint.glow)
+            reads({ color: choose.foreground }, bandUnder, "Choose stations on the band")
+            reads({ color: choose.foreground }, Qt.tint(bandUnder, FoamyPalette.hoverFill), "Choose stations on the band under the cursor")
+          }
+          show("offline")
+          var note = shown(function(i) { return i.Accessible.role === Accessible.AlertMessage && i.text.indexOf("Cached times") === 0 })
+          check(note.length === 1, "ink: the stale-data note shows in offline, found " + note.length)
+          if (note.length === 1) reads(note[0], Qt.tint(FoamyPalette.background, note[0].parent.color), "stale-data note on its tint")
 
-      search.error = "Station search failed. Try again."
-      var errors = []
-      walk(search, function(i) { if (i.visible && i.text === search.error) errors.push(i) })
-      check(errors.length === 1, "ink: the station search error shows")
-      if (errors.length === 1)
-        reads(errors[0], FoamyPalette.background, "station search error")
-      search.error = ""
-      then()
+          search.error = "Station search failed. Try again."
+          var errors = []
+          walk(search, function(i) { if (i.visible && i.text === search.error) errors.push(i) })
+          check(errors.length === 1 && errors[0].Accessible.role === Accessible.AlertMessage,
+                "ink: the station search error shows as AlertMessage: " + (errors[0] ? errors[0].Accessible.role : "missing"))
+          if (errors.length === 1)
+            reads(errors[0], FoamyPalette.background, "station search error")
+          search.error = ""
+          then()
+        })
+      })
     })
   }
 
@@ -382,7 +418,12 @@ def main():
     # The kit's dim-red fixture and light preview theme: the status colour
     # checks (ink) fail there when a text or icon draws the raw red, or a
     # yellow or green measured on the wrong surface.
-    themes = [("dark", "dark"), ("dim-red", str(KIT / "tests/fixtures/themes/dim-red.toml")), ("light", "light")]
+    themes = [
+        ("dark", "dark"),
+        ("dim-red", str(KIT / "tests/fixtures/themes/dim-red.toml")),
+        ("dim-accent", str(KIT / "tests/fixtures/themes/dim-accent.toml")),
+        ("light", "light"),
+    ]
     results = [check_theme(name, theme) for name, theme in themes]
     sys.exit(0 if all(results) else 1)
 

@@ -34,7 +34,8 @@ Column {
   signal changed
   function cancelSearch() {
     debounce.stop()
-    inFlight = false
+    // Keep ownership until the stopped process delivers its last signal.
+    revision++
     searching = false
     process.running = false
   }
@@ -66,7 +67,7 @@ Column {
       return
     }
     debounce.stop()
-    if (process.running) {
+    if (inFlight) {
       searching = true
       return
     }
@@ -91,7 +92,7 @@ Column {
     // A completed search may belong to a replaced query or a selected result.
     // While debounce runs, let its timer start the next search once.
     if (root.requestedRevision !== root.revision) {
-      if (!debounce.running)
+      if (root.visible && root.searching && !debounce.running)
         Qt.callLater(root.runSearch)
       return
     }

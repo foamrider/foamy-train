@@ -24,7 +24,7 @@ test('stale snapshots do not imply live predictions',()=>{
 // The report contract (Model.limits, the numbers in native/src/entur.rs).
 const notice=(id,text='x',extra)=>({id,summary:text,detail:text,kind:'warning',scopeLabel:text,...extra});
 const departure=(id,notices=[])=>({id,line:'R10',platform:'1',aimed:1,expected:1,arrival:1,delay:0,duration:10,
-  aimedTime:'10:00',expectedTime:'10:00',arrivalTime:'10:10',realtime:true,cancelled:false,notices});
+  aimedTime:'00:00',expectedTime:'23:59',arrivalTime:'10:10',realtime:true,cancelled:false,notices});
 const reply=(changes)=>JSON.stringify({...Model.blank('ok'),updatedAt:100,...changes});
 test('reject malformed protocol rather than render misleading defaults',()=>{
  const base=JSON.parse(reply({route:{from:{id:'NSR:StopPlace:1',name:'A'},to:{id:'NSR:StopPlace:2',name:'B'}},
@@ -37,6 +37,7 @@ test('reject malformed protocol rather than render misleading defaults',()=>{
   ['route notices null',broken(r=>{r.routeNotices=null})],['updatedAt a string',broken(r=>{r.updatedAt='100'})],
   ['stale a number',broken(r=>{r.stale=0})],['error null',broken(r=>{r.error=null})],['errorCode a number',broken(r=>{r.errorCode=5})],
   ['an empty route',broken(r=>{r.route={}})],['a station id that is not NSR',broken(r=>{r.route.from.id='bad'})],
+  ['hour outside the day',broken(r=>{r.departures[0].expectedTime='24:00'})],['minute outside the hour',broken(r=>{r.departures[0].arrivalTime='23:60'})],
   ['a clock time without two digits',broken(r=>{r.departures[0].aimedTime='9:05'})],['expected a string',broken(r=>{r.departures[0].expected='100'})],
   ['realtime a number',broken(r=>{r.departures[0].realtime=1})],['no platform',broken(r=>{delete r.departures[0].platform})],
   ['notices not a list',broken(r=>{r.departures[0].notices={}})],['an unknown notice kind',broken(r=>{r.departures[0].notices[0].kind='error'})],

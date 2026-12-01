@@ -66,8 +66,8 @@ fn is_bool(value: Option<&Value>) -> bool {
 /// served it.
 fn is_clock(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::String(text))
-        if matches!(text.as_bytes(), [h1, h2, b':', m1, m2]
-            if [h1, h2, m1, m2].iter().all(|b| b.is_ascii_digit())))
+        if matches!(text.as_bytes(), [b'0'..=b'1', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9']
+            | [b'2', b'0'..=b'3', b':', b'0'..=b'5', b'0'..=b'9']))
 }
 
 /// A complete `ok` snapshot for this route, at most a day old.

@@ -60,7 +60,7 @@ function parse(text) {
   if (!r.routeNotices.every(validNotice) || !r.departures.every(function(d) {
     return d && typeof d.id==="string" && typeof d.line==="string" && typeof d.platform==="string"
       && [d.aimed,d.expected,d.arrival,d.delay,d.duration].every(finite)
-      && [d.aimedTime,d.expectedTime,d.arrivalTime].every(function(t){return typeof t==="string" && /^\d{2}:\d{2}$/.test(t)})
+      && [d.aimedTime,d.expectedTime,d.arrivalTime].every(function(t){return typeof t==="string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)})
       && typeof d.realtime==="boolean" && typeof d.cancelled==="boolean" && Array.isArray(d.notices) && d.notices.every(validNotice)
   })) throw Error("Invalid train response")
   // Within the contract, the same cut as entur.rs bound_report: departures

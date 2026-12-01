@@ -443,10 +443,14 @@ ShellRoot {
     check(!deb.running && search.inFlight, "Enter stops debounce and starts a pending search: " + deb.running + "/" + search.inFlight)
     when(function() { return proc.running }, "the slow station search process starts", function() {
       search.visible = false
-      check(!search.inFlight && !search.searching && search.error === "",
-            "hiding StationSearch cancels an in-flight search cleanly: " + search.inFlight + "/" + search.searching + "/" + search.error)
-      when(function() { return !proc.running }, "hiding StationSearch stops the running search process", function() {
-        search.visible = true
+      check(!search.searching && search.error === "", "hiding cancels the visible search cleanly")
+      // Submit before the stopped process gets its exit event.
+      search.visible = true
+      search.input.text = "Reopened"
+      search.input.textEdited()
+      search.input.accepted()
+      when(function() { return search.loadedText === "Reopened" && !search.searching },
+           "the search submitted during shutdown returns its stations", function() {
         search.input.text = "Os"
         search.input.textEdited()
         search.input.accepted()
@@ -931,10 +935,10 @@ def main():
     lifecycle_argv = run.base / "fake-lifecycle-search" / "argv"
     lifecycle = lifecycle_argv.read_text().splitlines() if lifecycle_argv.exists() else []
     non_slow = [line for line in lifecycle if line != "--search=Oslo slow"]
-    if non_slow != ["--search=Os", "--search=Osl", "--search=Bergen"]:
+    if non_slow != ["--search=Reopened", "--search=Os", "--search=Osl", "--search=Bergen"]:
         run.ok = False
         print(
-            f"station search lifecycle queries {lifecycle}, expected ['--search=Os', '--search=Osl', '--search=Bergen']"
+            f"station search lifecycle queries {lifecycle}, expected ['--search=Reopened', '--search=Os', '--search=Osl', '--search=Bergen']"
         )
     # Nothing in the run may reach a host command (the harness stubs them).
     hosts = run.host_commands()

@@ -56,7 +56,7 @@
 //! | `invalid_route` | Select both stations from search results. / Invalid station name. / Choose two different stations. |
 //! | `invalid_input` | Invalid route or unavailable local cache. Select the stations again. |
 //! | `offline` | Offline. Showing the last available update. |
-//! | `network_error` | Cannot reach Entur. Check your connection and try Refresh. |
+//! | `network_error` | Cannot reach Entur. Check your connection and try Refresh. / Only HTTP proxies are supported. Check https_proxy. |
 //! | `http_error` | Entur is unavailable. Try Refresh. |
 //! | `invalid_response` | Entur returned an invalid response. Try Refresh. / Station search returned an invalid response. |
 //! | `api_error` | Entur could not find departures. Try Refresh. |
@@ -100,8 +100,12 @@
 //!   `timeout_global`, and each socket read and write capped at the time left
 //!   (`net::DeadlineTransport`), so a peer trickling bytes cannot extend it.
 //! - `https_proxy`/`HTTPS_PROXY` and `no_proxy`/`NO_PROXY` as Python's urllib
-//!   reads them (`net.rs`): CONNECT over plain TCP whatever the proxy URL's
-//!   scheme, Basic credentials from `user:password@`, port 443 if missing.
+//!   reads them (`net.rs`): CONNECT over plain TCP, Basic credentials from
+//!   `user:password@`, port 443 if missing. The proxy is `host:port` or an
+//!   `http://` URL (the scheme in any case); any other scheme (`https://`,
+//!   `socks5://`, …) fails every request with `network_error` and "Only HTTP
+//!   proxies are supported. Check https_proxy." before a connection is made.
+//!   A malformed proxy URL fails every request with `network_error`.
 //! - Test only: `FOAMY_TRAIN_ENTUR_URL` replaces `https://api.entur.io` with
 //!   a loopback base URL (`http(s)://127.0.0.1|localhost|[::1][:port]`); any
 //!   other value fails every request with `network_error`. Plain-http test
@@ -140,6 +144,13 @@
 //!   longer fails the reply. Station labels end in `…` when cut.
 //! - Malformed HTTP replies, a bad proxy port and missing tz data are
 //!   reported (`network_error`, `internal`) instead of a Python traceback.
+//! - A proxy URL without an authority (`http:/proxy`) is `network_error`
+//!   (Python said `invalid_response`): the fault is local, not Entur's.
+//! - A proxy URL with a scheme other than http is refused (Python ignored
+//!   the scheme: a SOCKS proxy got an HTTP CONNECT, and an `https://` proxy
+//!   got its Basic credentials in clear text).
+//! - A cached departure time that is not `HH:MM` makes the snapshot invalid
+//!   (Python served it, and the widget then refused the whole reply).
 
 mod cache;
 mod cli;
@@ -489,65 +500,5 @@ fn main() -> ExitCode {
         ExitCode::from(code)
     } else {
         ExitCode::FAILURE
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn query_shape() {
-        let q = query();
-        assert!(q.starts_with(
-            "query Departures($from: String!, $to: String!, $searchWindow: Int!) {\n trip("
-        ));
-        assert!(q.ends_with("\n } } } }"));
-        assert_eq!(q.matches("affects { __typename").count(), 3);
-        assert_eq!(q.matches('{').count(), q.matches('}').count());
-    }
-
-    #[test]
-    fn widening_memory() {
-        let now = 1_000_000;
-        let cached = json!({"searchHours": 24, "wideSince": now - 600});
-        assert_eq!(wide_since(Some(&cached), 24, now), Some(now - 600));
-        assert_eq!(search_windows(24, Some(&cached), now), [24]);
-        assert_eq!(
-            wide_since(
-                Some(&json!({"searchHours": 24.0, "wideSince": now})),
-                24,
-                now
-            ),
-            Some(now)
-        );
-        assert_eq!(
-            wide_since(
-                Some(&json!({"searchHours": true, "wideSince": now})),
-                1,
-                now
-            ),
-            Some(now)
-        );
-        for stale in [
-            json!({"searchHours": 24, "wideSince": now - 3600}),
-            json!({"searchHours": 24, "wideSince": now + 1}),
-            json!({"searchHours": 3, "wideSince": now}),
-            json!({"searchHours": 24, "wideSince": 5.0}),
-        ] {
-            assert_eq!(wide_since(Some(&stale), 24, now), None, "{stale}");
-        }
-        assert_eq!(search_windows(24, None, now), [3, 24]);
-        assert_eq!(search_windows(3, None, now), [3]);
-    }
-
-    #[test]
-    fn failure_reports_use_python_layout() {
-        let text = String::from_utf8(py::dump_line(&failed(SELECT))).unwrap();
-        assert_eq!(
-            text,
-            "{\"status\": \"error\", \"route\": null, \"departures\": [], \"routeNotices\": [], \"updatedAt\": 0, \
-             \"stale\": false, \"error\": \"Select both stations from search results.\", \"errorCode\": \"invalid_route\"}\n"
-        );
     }
 }

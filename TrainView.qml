@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
@@ -24,6 +26,9 @@ Column {
   property bool snoozed: false
   property bool routeBusy: false
   property string cursorKey: ""
+  // The keys moved the cursor last (FoamyCursor.byKeys): its stop draws
+  // the accent border.
+  property bool cursorByKeys: false
   // Expanded notice keys (notice detail shown).
   property var expanded: ({})
 
@@ -32,7 +37,12 @@ Column {
     return !root.next || d.id !== root.next.id
   })
   readonly property bool unconfigured: report.status === "unconfigured"
-  readonly property color warningText: FoamyPalette.onSurface(FoamyPalette.warning)
+  // The hero's late text and Choose stations action sit on the band:
+  // measured on its strongest tint, the wash's start colour under the full
+  // trailing-corner glow, so they read wherever the row puts them.
+  readonly property color bandSurface: Qt.tint(FoamyPalette.bandFill, FoamyPalette.bandGlow)
+  readonly property color warningText: FoamyPalette.onSurface(FoamyPalette.warning, bandSurface)
+  readonly property Item refreshAction: footer.refreshButton
 
   function formatNumber(value) {
     return FoamyI18n.number(value, 0)
@@ -119,6 +129,7 @@ Column {
     maxButtons: 2
     settingsHasCursor: root.cursorKey === "settings"
     menuHasCursor: root.cursorKey === "settings"
+    cursorByKeys: root.cursorByKeys
     onSettingsClicked: root.settingsRequested()
     onSettingsHovered: function (hovered) {
       if (hovered)
@@ -146,6 +157,7 @@ Column {
         foreground: FoamyPalette.secondaryText
         actionEnabled: !root.routeBusy
         hasCursor: root.cursorKey === "swap"
+        cursorByKeys: root.cursorByKeys
         onHoveredChanged: if (hovered)
           root.stopHovered("swap")
         onClicked: root.swapRequested()
@@ -263,8 +275,9 @@ Column {
           anchors.horizontalCenter: parent.horizontalCenter
           iconName: "settings"
           label: FoamyI18n.t("Choose stations")
-          foreground: Commons.Color.accent
+          foreground: FoamyPalette.onSurface(Commons.Color.accent, Qt.tint(root.bandSurface, FoamyPalette.hoverFill))
           hasCursor: root.cursorKey === "choose"
+          cursorByKeys: root.cursorByKeys
           onHoveredChanged: if (hovered)
             root.stopHovered("choose")
           onClicked: root.settingsRequested()
@@ -281,8 +294,8 @@ Column {
     width: parent.width
     padding: FoamyStyle.padding
     topPadding: FoamyStyle.sectionGap
-    // The footer row is last: as far above the bottom as under its hairline.
-    bottomPadding: spacing
+    // FoamyPanelFooter centres its row between its hairline and bottom edge.
+    bottomPadding: 0
     spacing: FoamyStyle.font.heading
     readonly property real innerWidth: width - padding * 2
 
@@ -337,7 +350,7 @@ Column {
         x: FoamyStyle.rowPadding
         y: FoamyStyle.rowPadding
         width: parent.width - FoamyStyle.rowPadding * 2
-        color: root.warningText
+        color: FoamyPalette.onSurface(FoamyPalette.warning, Qt.tint(FoamyPalette.background, parent.color))
         Accessible.role: Accessible.AlertMessage
         text: (root.stale ? FoamyI18n.t("Cached times; live predictions unavailable.") + (root.report.error ? "\n" : "") : "") + (root.report.error ? FoamyI18n.t(root.report.error) : "")
       }
@@ -355,6 +368,7 @@ Column {
           notice: modelData
           filled: true
           cursorKey: "next/" + modelData.id
+          byKeys: root.cursorByKeys
           view: root
         }
       }
@@ -377,6 +391,7 @@ Column {
           notice: modelData
           filled: true
           cursorKey: "route/" + modelData.id
+          byKeys: root.cursorByKeys
           view: root
         }
       }
@@ -414,45 +429,26 @@ Column {
           language: root.language
           stale: root.stale
           view: root
+          cursorByKeys: root.cursorByKeys
         }
       }
     }
 
-    Rectangle {
+    FoamyPanelFooter {
+      id: footer
       width: details.innerWidth
-      height: 1
-      color: FoamyPalette.divider
-    }
-
-    RowLayout {
-      width: details.innerWidth
-      spacing: FoamyStyle.gap
-      TrainText {
-        text: "Entur"
-        color: FoamyPalette.secondaryText
-        font.pixelSize: FoamyStyle.font.bodySmall
-        wrapMode: Text.NoWrap
-      }
-      TrainText {
-        Layout.fillWidth: true
-        horizontalAlignment: Text.AlignRight
-        text: root.report.updatedAt > 0 ? root.updatedText() : ""
-        color: FoamyPalette.secondaryText
-        font.pixelSize: FoamyStyle.font.bodySmall
-      }
-      FoamyAction {
-        id: refreshAction
-        objectName: "refreshAction"
-        iconName: "refresh-cw"
-        tooltipText: FoamyI18n.t(root.loading ? "Refreshing…" : "Refresh")
-        foreground: FoamyPalette.secondaryText
-        spinning: root.loading
-        actionEnabled: !root.loading && !root.routeBusy
-        hasCursor: root.cursorKey === "refresh"
-        onHoveredChanged: if (hovered)
+      source: "Entur"
+      status: root.report.updatedAt > 0 ? root.updatedText() : ""
+      refreshing: root.loading
+      refreshEnabled: !root.routeBusy
+      refreshHasCursor: root.cursorKey === "refresh"
+      cursorByKeys: root.cursorByKeys
+      refreshButton.objectName: "refreshAction"
+      onRefreshHovered: function (hovered) {
+        if (hovered)
           root.stopHovered("refresh")
-        onClicked: root.refreshRequested()
       }
+      onRefreshClicked: root.refreshRequested()
     }
   }
 }

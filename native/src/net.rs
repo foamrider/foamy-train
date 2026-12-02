@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use foamy_helper::tls;
 use serde_json::Value;
 use ureq::config::AutoHeaderValue;
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
-use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::resolver::{DefaultResolver, Resolver};
 use ureq::unversioned::transport::{
     Buffers, ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector,
     TcpConnector, Transport,
@@ -37,6 +38,12 @@ const NETWORK: TrainError = TrainError::new(
 /// No HTTPS on a CPU without the instructions Graviola needs: a network
 /// failure (same reply shape, stale snapshot kept) with the kit's message.
 const TLS_UNSUPPORTED: TrainError = TrainError::new("network_error", tls::UNSUPPORTED);
+/// A proxy URL whose scheme is not http: a network failure that names the
+/// setting, since only the user can fix it.
+const PROXY_UNSUPPORTED: TrainError = TrainError::new(
+    "network_error",
+    "Only HTTP proxies are supported. Check https_proxy.",
+);
 
 /// Where requests go: `https://api.entur.io`, or the test-only override.
 pub struct Endpoint {
@@ -210,9 +217,13 @@ fn split_port(host: &str) -> &str {
     }
 }
 
-/// A proxy as urllib's `_parse_proxy` and http.client read it: the scheme is
-/// ignored (an https request always tunnels with CONNECT over plain TCP),
-/// credentials need both a user and a password, a missing port is 443.
+/// A proxy as urllib's `_parse_proxy` and http.client read it, except that
+/// a URL's scheme must be http (in any case): every request tunnels with
+/// CONNECT over plain TCP, which a SOCKS proxy cannot answer and which would
+/// send an https:// proxy's credentials in clear text, so another scheme is
+/// refused before any connection. `host:port` has no scheme. Credentials
+/// need both a user and a password, a missing port is 443. A malformed URL
+/// is `network_error`: a broken local setting, not a bad answer from Entur.
 #[derive(Debug, PartialEq)]
 pub struct ProxySpec {
     pub host: String,
@@ -221,14 +232,16 @@ pub struct ProxySpec {
 }
 
 pub fn parse_proxy(proxy: &str) -> Result<ProxySpec, TrainError> {
-    let rest = match proxy.find(':') {
-        Some(i) if i > 0 && !proxy[..i].contains('/') => &proxy[i + 1..],
-        _ => proxy,
+    let (scheme, rest) = match proxy.find(':') {
+        Some(i) if i > 0 && !proxy[..i].contains('/') => (Some(&proxy[..i]), &proxy[i + 1..]),
+        _ => (None, proxy),
     };
     let authority = if !rest.starts_with('/') {
         proxy
+    } else if scheme.is_some_and(|scheme| !scheme.eq_ignore_ascii_case("http")) {
+        return Err(PROXY_UNSUPPORTED);
     } else if !rest.starts_with("//") {
-        return Err(INVALID); // "proxy URL with no authority" is a ValueError
+        return Err(NETWORK);
     } else {
         let end = match rest.find('@') {
             Some(at) => rest[at..].find('/').map(|e| e + at),
@@ -253,7 +266,7 @@ pub fn parse_proxy(proxy: &str) -> Result<ProxySpec, TrainError> {
             } else {
                 match crate::cli::python_int(digits) {
                     Some(port) => u16::try_from(port).map_err(|_| NETWORK)?,
-                    None => return Err(INVALID), // http.client.InvalidURL
+                    None => return Err(NETWORK),
                 }
             };
             (hostport[..i].to_owned(), port)
@@ -360,6 +373,91 @@ impl<In: Transport> Connector<In> for DeadlineConnector {
     }
 }
 
+/// Cap a non-final attempt while allowing for one TCP retransmission.
+const ATTEMPT: Duration = Duration::from_millis(2500);
+
+/// Try the other family before more addresses on a silent or blocked route,
+/// like `foamy_helper::net::connect_addresses`, while delegating each socket
+/// to ureq (`TcpTransport` is private) to retain its configuration and
+/// shutdown handling.
+#[derive(Debug)]
+struct FallbackConnector<C = TcpConnector>(Deadline, C);
+
+impl<In: Transport, C: Connector<In>> Connector<In> for FallbackConnector<C> {
+    type Out = C::Out;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<In>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        if chained.is_some() {
+            return self.1.connect(details, chained);
+        }
+        let started = Instant::now();
+        let budget = *details.timeout.after;
+        // Proxy resolution can consume part of ureq's connect budget.
+        let budget = self.0.get().map_or(budget, |at| {
+            budget.min(at.saturating_duration_since(started))
+        });
+        let addrs = interleave(&details.addrs);
+        let mut last = None;
+        for (index, &addr) in addrs.iter().enumerate() {
+            let left = budget.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(ureq::Error::Timeout(details.timeout.reason));
+            }
+            // The last address keeps the whole remaining budget, so a host
+            // with one address waits as long as before.
+            let attempt = if index + 1 == addrs.len() {
+                left
+            } else {
+                // Leave time for the next address even on a short request.
+                (left / 2).min(ATTEMPT)
+            };
+            let mut one = details.resolver.empty();
+            one.push(addr);
+            let single = ConnectionDetails {
+                addrs: one,
+                now: (details.current_time)(),
+                timeout: NextTimeout {
+                    after: attempt.into(),
+                    ..details.timeout
+                },
+                current_time: details.current_time.clone(),
+                run_connector: details.run_connector.clone(),
+                register_shutdown: details.register_shutdown.clone(),
+                ..*details
+            };
+            match self.1.connect(&single, None) {
+                Err(error @ (ureq::Error::Timeout(_) | ureq::Error::Io(_))) => {
+                    last = Some(error);
+                }
+                done => return done,
+            }
+        }
+        if started.elapsed() >= budget {
+            return Err(ureq::Error::Timeout(details.timeout.reason));
+        }
+        Err(last
+            .unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::ConnectionRefused).into()))
+    }
+}
+
+/// The resolver's addresses with the families alternating, starting with
+/// the family of its first: v6 v6 v4 v4 becomes v6 v4 v6 v4.
+fn interleave(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
+    let first_v6 = addrs.first().is_some_and(SocketAddr::is_ipv6);
+    let (first, other): (Vec<SocketAddr>, Vec<SocketAddr>) =
+        addrs.iter().partition(|addr| addr.is_ipv6() == first_v6);
+    let mut out = Vec::with_capacity(addrs.len());
+    for index in 0..first.len().max(other.len()) {
+        out.extend(first.get(index));
+        out.extend(other.get(index));
+    }
+    out
+}
+
 /// ureq's transport with each read and write capped at the time left
 /// before the request's deadline, the way `foamy_helper::net::DeadlineStream`
 /// re-arms a socket. ureq's own `timeout_global` does this for the request
@@ -437,8 +535,28 @@ impl Client {
     }
 
     fn with_proxy(endpoint: Endpoint, proxy: Result<Option<Proxy>, TrainError>) -> Client {
+        Self::with_resolver(endpoint, proxy, DefaultResolver::default())
+    }
+
+    fn with_resolver(
+        endpoint: Endpoint,
+        proxy: Result<Option<Proxy>, TrainError>,
+        resolver: impl Resolver,
+    ) -> Client {
+        Self::with_parts(endpoint, proxy, resolver, TcpConnector::default())
+    }
+
+    fn with_parts<C>(
+        endpoint: Endpoint,
+        proxy: Result<Option<Proxy>, TrainError>,
+        resolver: impl Resolver,
+        tcp: C,
+    ) -> Client
+    where
+        C: Connector<<ConnectProxyConnector as Connector<()>>::Out>,
+    {
         let deadline = Deadline::default();
-        let agent = proxy.map(|proxy| Client::agent(&endpoint, proxy, &deadline));
+        let agent = proxy.map(|proxy| Client::agent(&endpoint, proxy, &deadline, resolver, tcp));
         Client {
             endpoint,
             agent,
@@ -446,9 +564,19 @@ impl Client {
         }
     }
 
-    fn agent(endpoint: &Endpoint, proxy: Option<Proxy>, deadline: &Deadline) -> Agent {
+    fn agent<C>(
+        endpoint: &Endpoint,
+        proxy: Option<Proxy>,
+        deadline: &Deadline,
+        resolver: impl Resolver,
+        tcp: C,
+    ) -> Agent
+    where
+        C: Connector<<ConnectProxyConnector as Connector<()>>::Out>,
+    {
         let mut config = Agent::config_builder()
             .http_status_as_error(false)
+            .https_only(endpoint.https)
             .max_redirects(10)
             .user_agent(USER_AGENT)
             .accept_encoding(AutoHeaderValue::None)
@@ -465,10 +593,10 @@ impl Client {
         // the deadline between the socket and everything layered on it.
         let connector =
             ().chain(ConnectProxyConnector::default())
-                .chain(TcpConnector::default())
+                .chain(FallbackConnector(deadline.clone(), tcp))
                 .chain(DeadlineConnector(deadline.clone()))
                 .chain(RustlsConnector::default());
-        Agent::with_parts(config.build(), connector, DefaultResolver::default())
+        Agent::with_parts(config.build(), connector, resolver)
     }
 
     pub fn endpoint(&self) -> &Endpoint {
@@ -533,7 +661,8 @@ fn classify(error: ureq::Error) -> TrainError {
         ureq::Error::BodyExceedsLimit(_) => INVALID,
         ureq::Error::StatusCode(_)
         | ureq::Error::TooManyRedirects
-        | ureq::Error::RedirectFailed => HTTP,
+        | ureq::Error::RedirectFailed
+        | ureq::Error::RequireHttpsOnly(_) => HTTP,
         _ => NETWORK,
     }
 }
@@ -614,10 +743,12 @@ mod tests {
             Ok(spec("proxy", 3128, None))
         );
         assert_eq!(
-            parse_proxy("https://proxy:3128/path"),
+            parse_proxy("HTTP://proxy:3128/path"),
             Ok(spec("proxy", 3128, None))
         );
-        assert_eq!(parse_proxy("socks5://proxy"), Ok(spec("proxy", 443, None)));
+        assert_eq!(parse_proxy("socks5://proxy"), Err(PROXY_UNSUPPORTED));
+        assert_eq!(parse_proxy("https://u:p@proxy"), Err(PROXY_UNSUPPORTED));
+        assert_eq!(parse_proxy("socks5:/proxy"), Err(PROXY_UNSUPPORTED));
         assert_eq!(parse_proxy("proxy:3128"), Ok(spec("proxy", 3128, None)));
         assert_eq!(
             parse_proxy("http://u:p%40ss@proxy:8080"),
@@ -637,8 +768,8 @@ mod tests {
         );
         assert_eq!(parse_proxy("http://[::1]"), Ok(spec("::1", 443, None)));
         assert_eq!(parse_proxy("http://proxy:"), Ok(spec("proxy", 443, None)));
-        assert_eq!(parse_proxy("http:/proxy"), Err(INVALID));
-        assert_eq!(parse_proxy("http://proxy:x"), Err(INVALID));
+        assert_eq!(parse_proxy("http:/proxy"), Err(NETWORK));
+        assert_eq!(parse_proxy("http://proxy:x"), Err(NETWORK));
         assert_eq!(parse_proxy("http://proxy:70000"), Err(NETWORK));
     }
 
@@ -697,6 +828,153 @@ mod tests {
         use std::net::{TcpListener, TcpStream};
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::thread;
+
+        use ureq::unversioned::resolver::ResolvedSocketAddrs;
+
+        /// The addresses the test chooses, whatever the URL's host.
+        #[derive(Debug)]
+        struct Fixed(Vec<SocketAddr>);
+
+        impl Resolver for Fixed {
+            fn resolve(
+                &self,
+                _uri: &ureq::http::Uri,
+                _config: &ureq::config::Config,
+                _timeout: NextTimeout,
+            ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+                let mut addrs = self.empty();
+                for &addr in &self.0 {
+                    addrs.push(addr);
+                }
+                Ok(addrs)
+            }
+        }
+
+        /// An address that never answers a connect, like a route that drops
+        /// packets: a listener whose accept queue is full, so the kernel drops
+        /// every new SYN. Keep the returned listener and streams alive.
+        fn silent_ipv6() -> (SocketAddr, TcpListener, Vec<TcpStream>) {
+            let listener = TcpListener::bind("[::1]:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut queued = Vec::new();
+            loop {
+                match TcpStream::connect_timeout(&addr, Duration::from_millis(200)) {
+                    Ok(stream) => queued.push(stream),
+                    Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                        return (addr, listener, queued);
+                    }
+                    Err(error) => panic!("filling the accept queue: {error}"),
+                }
+                assert!(queued.len() < 8192, "the accept queue never filled");
+            }
+        }
+
+        fn failure_for(addresses: Vec<SocketAddr>, timeout: Duration) -> TrainError {
+            let url = "http://127.0.0.1:9";
+            let addresses = Fixed(addresses);
+            let client = Client::with_resolver(loopback(url).unwrap(), Ok(None), addresses);
+            client.request_json(url, None, timeout).unwrap_err()
+        }
+
+        #[test]
+        fn silent_addresses_share_one_deadline_and_refusals_fail_promptly() {
+            let (addr, _listener, _queued) = silent_ipv6();
+            let limit = Duration::from_millis(650);
+            let started = Instant::now();
+            assert_eq!(failure_for(vec![addr; 4], limit), NETWORK);
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed >= limit - Duration::from_millis(50)
+                    && elapsed < limit + Duration::from_millis(350),
+                "silent addresses exhausted the request budget after {elapsed:?}"
+            );
+
+            let closed = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap();
+            let started = Instant::now();
+            assert_eq!(
+                failure_for(vec![closed; 2], Duration::from_secs(8)),
+                NETWORK
+            );
+            assert!(started.elapsed() < Duration::from_secs(2));
+        }
+
+        #[test]
+        fn a_silent_ipv6_route_falls_back_to_ipv4() {
+            let (silent, _listener, _queued) = silent_ipv6();
+            for (limit, expected) in [(8_000, 4_000), (1_000, 800)] {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let v4 = listener.local_addr().unwrap();
+                let url = format!("http://{v4}");
+                std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    read_head(&mut stream).unwrap();
+                    stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                        .unwrap();
+                });
+                let addresses = Fixed(vec![silent, silent, silent, v4]);
+                let endpoint = loopback(&url).unwrap();
+                let client = Client::with_resolver(endpoint, Ok(None), addresses);
+                let started = Instant::now();
+                let timeout = Duration::from_millis(limit);
+                assert_eq!(client.request_json(&url, None, timeout), Ok(Object::new()));
+                let elapsed = started.elapsed();
+                assert!(
+                    elapsed < Duration::from_millis(expected),
+                    "IPv4 reached after {elapsed:?} with an overall budget of {limit} ms"
+                );
+            }
+        }
+
+        #[derive(Debug)]
+        struct RejectIpv6(std::io::ErrorKind);
+
+        impl<In: Transport> Connector<In> for RejectIpv6 {
+            type Out = <TcpConnector as Connector<In>>::Out;
+
+            fn connect(
+                &self,
+                details: &ConnectionDetails,
+                chained: Option<In>,
+            ) -> Result<Option<Self::Out>, ureq::Error> {
+                if chained.is_none() && details.addrs.iter().any(SocketAddr::is_ipv6) {
+                    return Err(std::io::Error::from(self.0).into());
+                }
+                TcpConnector::default().connect(details, chained)
+            }
+        }
+
+        #[test]
+        fn prohibited_or_reset_ipv6_falls_back_to_ipv4() {
+            use std::io::ErrorKind::{ConnectionReset, PermissionDenied};
+            let v6: SocketAddr = "[::1]:9".parse().unwrap();
+            for kind in [PermissionDenied, ConnectionReset] {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let v4 = listener.local_addr().unwrap();
+                let url = format!("http://{v4}");
+                std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    read_head(&mut stream).unwrap();
+                    stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                        .unwrap();
+                });
+                let client = Client::with_parts(
+                    loopback(&url).unwrap(),
+                    Ok(None),
+                    Fixed(vec![v6, v6, v4]),
+                    RejectIpv6(kind),
+                );
+                assert_eq!(
+                    client.request_json(&url, None, Duration::from_secs(3)),
+                    Ok(Object::new()),
+                    "{kind:?} on IPv6 must fall back to IPv4"
+                );
+            }
+        }
 
         const BOUND: Duration = Duration::from_millis(400);
         /// Scheduling slack on a loaded machine; still far below the

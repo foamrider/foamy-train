@@ -30,6 +30,9 @@ PanelKeyCatcher {
   property bool routeSaving: false
   property string settingsError: ""
   property bool retryable: false
+  // The FoamyPrefsQueue the settings save through (Panel's; none in the
+  // preview), for the settings controls that give way when it refuses.
+  property QtObject queue: null
 
   signal closeRequestedByView
   signal settingsRequested
@@ -88,7 +91,9 @@ PanelKeyCatcher {
   onTabRequested: function (direction) {
     root.switchPanelRequested(direction)
   }
-  onTextKey: function (text) {
+  onTextKey: function (text, modifiers) {
+    if (!cursor.plain(modifiers))
+      return
     if (text === "s")
       root.settingsRequested()
     else if (text === "r")
@@ -101,11 +106,13 @@ PanelKeyCatcher {
       settingsPane.resetRoute()
       settingsPane.resetScroll()
       Qt.callLater(settingsPane.focusBack)
-    } else {
-      Qt.callLater(root.forceActiveFocus)
     }
   }
-  onVisibleChanged: if (!visible) {
+  onVisibleChanged: if (!visible)
+    resetCursor()
+  // As the popup opens: no cursor, the ⋯ menu closed (the preview calls it
+  // between its states).
+  function resetCursor() {
     cursor.reset()
     heldKey = ""
     view.band.closeMenu()
@@ -144,6 +151,7 @@ PanelKeyCatcher {
       snoozed: root.snoozed
       routeBusy: root.routeSaving
       cursorKey: root.cursorKey
+      cursorByKeys: cursor.byKeys
       onStopHovered: function (key) {
         cursor.hover(view.stops.indexOf(key))
         root.hold()
@@ -185,6 +193,7 @@ PanelKeyCatcher {
     routeSaving: root.routeSaving
     error: root.settingsError
     retryable: root.retryable
+    queue: root.queue
     onSaveRequested: function (key, value) {
       root.saveRequested(key, value)
     }

@@ -12,9 +12,9 @@ How the lists are made:
 
 ## `foamy-train-helper`
 
-- `bin/aarch64/foamy-train-helper`: sha256 `5632e4d96c85d318b0a450310df76511d36e3a081b6fb3e9a6aa89509c23c199`
-- `bin/x86_64/foamy-train-helper`: sha256 `a8e511308b9827266bc61388e5e9bbe3d166f3e163138e1983a7cadc7a822779`
-- `native/native.pin`: source `ffc0861705c68573355a46efc859858b687b229dc79c69e4f641e73c0ca1a50e`, toolchain 1.99.1
+- `bin/aarch64/foamy-train-helper`: sha256 `b8c707e06d032270008796c751ec31aa9f0cf8b56443f46f8b9c9b2c835e22d0`
+- `bin/x86_64/foamy-train-helper`: sha256 `8f825c02505f006f342516f064f63274d800769737d83e42c77dc3bd134972bf`
+- `native/native.pin`: source `223817b1d98364e05d61dd7d40fbf9f14e3b09c775bcb386b5c2daacd1785f24`, toolchain 1.99.1
 
 ### Crates linked into `foamy-train-helper`
 
@@ -63,7 +63,7 @@ First-party crates (not third-party code, listed for completeness):
 
 | Crate | Version | Source | License | Arches | Notices |
 |---|---|---|---|---|---|
-| foamy-helper | 0.1.2 | `kit/rust/foamy-helper/` (foamy-kit, vendored) | MIT | both | [N8](#n8) |
+| foamy-helper | 0.1.3 | `kit/rust/foamy-helper/` (foamy-kit, vendored) | MIT | both | [N8](#n8) |
 | foamy-train-helper | 0.1.0 | `native/` (this plugin) | MIT | both | `LICENSE` |
 
 ### Toolchain code linked into `foamy-train-helper`
@@ -464,7 +464,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### N8
 
-Shipped by: foamy-helper 0.1.2 (foamy-kit's LICENSE).
+Shipped by: foamy-helper 0.1.3 (foamy-kit's LICENSE).
 
 ```text
 MIT License

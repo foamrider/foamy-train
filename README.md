@@ -75,7 +75,10 @@ Departures come from Entur's journey planner. To keep requests light:
   are overdue.
 
 Requests use the system's trusted certificates and honour `https_proxy` and
-`no_proxy`.
+`no_proxy`. Only HTTP proxies work (`host:port` or an `http://` URL): the
+helper talks to the proxy in plain HTTP, so with another scheme, such as
+`https://` or `socks5://`, it sends nothing and the widget says **Only HTTP
+proxies are supported. Check https_proxy.**
 
 The popup draws every station and notice it is given, so replies are held to
 small limits: by the helper while it reads Entur's answer (and when it reads
@@ -211,7 +214,10 @@ FOAMY_HELPER='["bin/aarch64/foamy-train-helper"]' python3 -m unittest discover -
 bash tests/kit-check.sh
 python3 "$FOAMY_KIT/preview/i18n_runtime.py" .   # the catalogs under a live language switch
 python3 tests/runtime.py                 # offscreen, needs foamy-kit (FOAMY_KIT)
-python3 tests/cursor.py                  # popup cursor vs the 1 s clock (offscreen)
+python3 tests/leader.py                  # the leading bar's screen goes away: the other bar takes over (offscreen)
+python3 tests/cursor.py                  # popup cursor vs the 1 s clock, the keys' cursor border, the preview's cursor states (offscreen)
+python3 tests/states.py                  # what the bar and the popup show in each state (offscreen)
+python3 tests/service.py                 # network down and up, the snooze file (offscreen; dbus-python, PyGObject)
 FOAMY_HOST_45=/usr/share/omarchy/shell foamy-kit/preview/render.py . --host 4.5
 FOAMY_HOST_45=/usr/share/omarchy/shell foamy-kit/preview/render.py . --host 4.5 --preview preview/BarPreview.qml
 ```

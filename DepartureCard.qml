@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
@@ -13,6 +14,9 @@ Rectangle {
   required property string language
   property bool stale: false
   property Item view: null
+  // The keys moved the cursor last: a notice with the cursor draws the
+  // accent border.
+  property bool cursorByKeys: false
   function formatNumber(value) {
     return FoamyI18n.number(value, 0)
   }
@@ -22,6 +26,8 @@ Rectangle {
   implicitHeight: body.implicitHeight + (root.departure.notices.length > 0 ? FoamyStyle.sectionGap : FoamyStyle.padding)
   radius: FoamyStyle.radius
   color: Qt.alpha(FoamyPalette.text, 0.05)
+  // The card's fill as drawn on the popup: what its status texts are read on.
+  readonly property color cardFill: Qt.tint(FoamyPalette.background, color)
   Column {
     id: body
     x: FoamyStyle.gapLarge
@@ -32,6 +38,7 @@ Rectangle {
       width: parent.width
       spacing: FoamyStyle.gapLarge
       Rectangle {
+        id: lineBadge
         Layout.preferredWidth: Math.max(Style.space(34), lineLabel.implicitWidth + FoamyStyle.gapLarge)
         Layout.preferredHeight: Style.space(25)
         radius: FoamyStyle.radius
@@ -40,7 +47,7 @@ Rectangle {
           id: lineLabel
           anchors.centerIn: parent
           text: root.departure.line
-          color: Commons.Color.accent
+          color: FoamyPalette.onSurface(Commons.Color.accent, Qt.tint(root.cardFill, lineBadge.color))
           font.pixelSize: FoamyStyle.font.bodySmall
           wrapMode: Text.NoWrap
         }
@@ -75,7 +82,7 @@ Rectangle {
               id: cancelledLabel
               anchors.centerIn: parent
               text: FoamyI18n.t("Cancelled")
-              color: Commons.Color.urgent
+              color: FoamyPalette.onSurface(Commons.Color.urgent, Qt.tint(root.cardFill, parent.color))
               wrapMode: Text.NoWrap
             }
           }
@@ -106,7 +113,7 @@ Rectangle {
           TrainText {
             visible: !root.departure.cancelled && !root.stale
             text: "· " + (root.departure.delay > 0 ? "+" + root.durationText(root.departure.delay) : FoamyI18n.t(root.departure.realtime ? "On time" : "Scheduled"))
-            color: root.departure.delay > 0 ? FoamyPalette.onSurface(FoamyPalette.warning) : root.departure.realtime ? FoamyPalette.onSurface(FoamyPalette.success) : FoamyPalette.secondaryText
+            color: root.departure.delay > 0 ? FoamyPalette.onSurface(FoamyPalette.warning, root.cardFill) : root.departure.realtime ? FoamyPalette.onSurface(FoamyPalette.success, root.cardFill) : FoamyPalette.secondaryText
             font.pixelSize: FoamyStyle.font.bodySmall
             wrapMode: Text.NoWrap
           }
@@ -129,8 +136,10 @@ Rectangle {
           width: body.width
           notice: modelData
           cancelled: root.departure.cancelled
+          surface: root.cardFill
           cursorKey: "dep/" + root.departure.id + "/" + modelData.id
           view: root.view
+          byKeys: root.cursorByKeys
         }
       }
     }

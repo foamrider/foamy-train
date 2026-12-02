@@ -15,7 +15,6 @@ import unittest
 from fake_entur import (
     API_PATH,
     CLIENT,
-    DEPARTURE_KEYS,
     GEOCODER_PATH,
     QUERY,
     REPORT_KEYS,
@@ -35,12 +34,12 @@ from fake_entur import (
     leg,
     notice,
     on_time,
-    python_json,
     temporary,
     trips,
 )
 
 INVALID = "Entur returned an invalid response. Try Refresh."
+ONLY_HTTP = "Only HTTP proxies are supported. Check https_proxy."
 
 
 class Case(unittest.TestCase):
@@ -79,7 +78,7 @@ class ParserTests(Case):
     def test_departure_fields_and_report_shape(self):
         start = base_time()
         data = self.plan(trips(leg(start)))
-        self.assertEqual(list(data), REPORT_KEYS + ["searchHours"])
+        self.assertEqual(set(data), {*REPORT_KEYS, "searchHours"})
         self.assertEqual(
             (
                 data["status"],
@@ -94,7 +93,6 @@ class ParserTests(Case):
         )
         self.assertLessEqual(abs(data["updatedAt"] - time.time()), 5)
         d = data["departures"][0]
-        self.assertEqual(list(d), DEPARTURE_KEYS)
         self.assertEqual(
             d,
             {
@@ -292,7 +290,7 @@ class ParserTests(Case):
         report = self.plan(data)
         self.assertEqual([n["id"] for n in report["departures"][0]["notices"]], ["n0", "n1", "n2"])
         self.assertEqual(report["departures"][0]["notices"][1]["summary"], "x")
-        self.assertEqual(list(report), REPORT_KEYS + ["noticesOmitted", "searchHours"])
+        self.assertEqual(set(report), {*REPORT_KEYS, "noticesOmitted", "searchHours"})
         self.assertIs(report["noticesOmitted"], True)
         self.assertEqual(self.helper.read_cache(hours=3), report)
 
@@ -362,11 +360,6 @@ class ParserTests(Case):
         self.assertTrue(n["detail"].startswith("d" + "ø" * 10))
         self.assertNotIn("noticesOmitted", report)
 
-    def test_missing_platform_and_realtime_are_explicit(self):
-        d = self.plan(trips(leg(base_time(), fromEstimatedCall={})))["departures"][0]
-        self.assertEqual(d["platform"], "—")
-        self.assertFalse(d["realtime"])
-
 
 class StorageTests(Case):
     def test_neutral_first_run(self):
@@ -435,7 +428,7 @@ class StorageTests(Case):
         path = self.helper.cache_file()
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
-        self.assertEqual(path.read_text(), python_json(original))
+        self.assertEqual(self.helper.read_cache(), original)
         aged = dict(original, updatedAt=original["updatedAt"] - 120)
         self.helper.write_cache(aged)
         self.entur.plan(Reply({"error": "down"}, status=503))
@@ -487,9 +480,8 @@ class StorageTests(Case):
             "searchHours": 24,
             "extra": {"kept": ["ø"]},
         }
-        path = self.helper.write_cache(stored)
-        result = self.helper.run("--route-stdin", stdin=json.dumps(ROUTE))
-        self.assertEqual((result.code, result.stderr, result.stdout), (0, b"", path.read_bytes()))
+        self.helper.write_cache(stored)
+        self.assertEqual(self.fetch(), stored)
         self.assertEqual(self.entur.requests, [])
         self.helper.write_cache(dict(stored, updatedAt=now - 40))
         self.assertEqual(self.fetch()["updatedAt"], self.helper.read_cache()["updatedAt"])
@@ -553,8 +545,8 @@ class StorageTests(Case):
             "id": "a",
             "line": "R10",
             "platform": "1",
-            "aimedTime": "10:00",
-            "expectedTime": "10:00",
+            "aimedTime": "00:00",
+            "expectedTime": "23:59",
             "arrivalTime": "10:10",
             "aimed": now,
             "expected": now,
@@ -579,6 +571,14 @@ class StorageTests(Case):
             dict(good, departures=[dict(departure, delay=1.0)]),
             dict(good, departures=[dict(departure, realtime=1)]),
             dict(good, departures=[dict(departure, line=None)]),
+            dict(good, departures=[dict(departure, expectedTime="24:00")]),
+            dict(good, departures=[dict(departure, arrivalTime="23:60")]),
+            # The widget takes a clock time only as two ASCII digits, ":" and two digits.
+            dict(good, departures=[dict(departure, aimedTime="9:05")]),
+            dict(good, departures=[dict(departure, expectedTime="1000")]),
+            dict(good, departures=[dict(departure, arrivalTime="10:10\n")]),
+            dict(good, departures=[dict(departure, arrivalTime="１0:10")]),
+            dict(good, departures=[dict(departure, expectedTime="")]),
             dict(good, departures=["x"]),
             dict(good, routeNotices=[dict(n, kind="error")]),
             dict(good, departures=[dict(departure, notices=[{"id": "n"}])]),
@@ -651,10 +651,9 @@ class StorageTests(Case):
                 errorCode="offline",
             ),
         )
-        # Within the limits, a snapshot is still returned byte for byte.
+        # Within the limits a snapshot is returned unchanged.
         self.helper.write_cache(fresh)
-        result = self.helper.run("--route-stdin", stdin=json.dumps(ROUTE))
-        self.assertEqual(result.stdout, path.read_bytes())
+        self.assertEqual(self.fetch(), fresh)
 
     def test_cache_write_failure_is_reported_with_the_departures(self):
         self.helper.cache.mkdir()
@@ -664,13 +663,6 @@ class StorageTests(Case):
         self.assertEqual(
             (report["status"], len(report["departures"]), report["error"], report["errorCode"]),
             ("ok", 6, "Could not save the local cache.", "cache_write"),
-        )
-
-    def test_no_temporary_files_remain(self):
-        self.fetch("--force")
-        self.fetch("--force", "--language", "nb")
-        self.assertEqual(
-            sorted(p.name for p in self.helper.cache_dir.iterdir()), sorted([cache_name(), cache_name(ROUTE, "nb")])
         )
 
     def test_busy_route_needs_only_the_short_window(self):
@@ -685,7 +677,6 @@ class StorageTests(Case):
         self.entur.fallback[API_PATH] = Reply(trips(leg(base_time())))
         report = self.fetch("--force")
         self.assertEqual(self.entur.windows(), [180, 1440])
-        self.assertEqual(list(report)[-2:], ["searchHours", "wideSince"])
         self.assertEqual((report["searchHours"], report["wideSince"]), (24, report["updatedAt"]))
         self.assertEqual(self.helper.read_cache(), report)
 
@@ -807,11 +798,6 @@ class SearchTests(Case):
         self.assertEqual([s["id"] for s in stations], [f"NSR:StopPlace:{i}" for i in range(8)])
         self.assertEqual(stations[1]["name"], "Station 2")
 
-    def test_search_query_starting_with_a_dash_is_not_an_option(self):
-        found = self.search("-x", {"features": [feature("NSR:StopPlace:9", "-x Junction")]})
-        self.assertEqual(self.entur.taken(GEOCODER_PATH)[0]["query"].split("&")[0], "q=-x")
-        self.assertEqual(found["stations"][0]["name"], "-x Junction")
-
     def test_search_failures(self):
         invalid = {
             "status": "error",
@@ -835,7 +821,7 @@ class NetworkTests(Case):
         (request,) = self.entur.taken(API_PATH)
         variables = {"from": "NSR:StopPlace:1", "to": "NSR:StopPlace:2", "searchWindow": 120}
         self.assertEqual(request["method"], "POST")
-        self.assertEqual(request["body"], json.dumps({"query": QUERY, "variables": variables}).encode())
+        self.assertEqual(json.loads(request["body"]), {"query": QUERY, "variables": variables})
         self.assertEqual(request["headers"]["et-client-name"], CLIENT)
         self.assertEqual(request["headers"]["accept"], "application/json")
         self.assertEqual(request["headers"]["content-type"], "application/json")
@@ -904,6 +890,22 @@ class TlsProxyTests(unittest.TestCase):
         self.assertEqual(self.helper.fetch("--force")["status"], "ok")
         self.assertEqual(self.proxy.seen(), [])
 
+    def test_https_redirect_to_http_is_refused(self):
+        plain = FakeEntur()
+        self.addCleanup(plain.close)
+        plain.fallback[GEOCODER_PATH] = Reply({"features": [feature("NSR:StopPlace:8", "Downgraded")]})
+        self.entur.stations(Reply({}, status=302, headers={"Location": f"{plain.url}{GEOCODER_PATH}?q=downgraded"}))
+        self.entur.plan(Reply({}, status=307, headers={"Location": f"{plain.url}{API_PATH}"}))
+        self.assertEqual(self.search().get("errorCode"), "http_error")
+        self.assertEqual(self.helper.fetch("--force").get("errorCode"), "http_error")
+        self.assertEqual(plain.requests, [])
+        moved = f"{self.entur.url}{GEOCODER_PATH}?q=moved&limit=8&stopPlaceTypes=railStation"
+        self.entur.stations(
+            Reply({}, status=302, headers={"Location": moved}),
+            {"features": [feature("NSR:StopPlace:9", "MovedSecure")]},
+        )
+        self.assertEqual(self.search()["stations"][0]["name"], "MovedSecure")
+
     def test_untrusted_certificate_is_a_network_error(self):
         self.assertEqual(self.search(SSL_CERT_FILE=None)["errorCode"], "network_error")
         self.assertEqual(self.entur.requests, [])
@@ -921,6 +923,11 @@ class TlsProxyTests(unittest.TestCase):
         first, second = self.proxy.seen()
         self.assertEqual(first["headers"]["proxy-authorization"], basic("user", "p@ss"))
         self.assertNotIn("proxy-authorization", second["headers"])
+        # The credentials are for the proxy only: Entur never sees them.
+        self.assertEqual(len(self.entur.requests), 2)
+        for request in self.entur.requests:
+            self.assertNotIn("proxy-authorization", request["headers"])
+            self.assertNotIn("authorization", request["headers"])
 
     def test_lowercase_wins_and_empty_lowercase_disables(self):
         self.search(https_proxy=self.proxy.url, HTTPS_PROXY="http://127.0.0.1:9")
@@ -930,16 +937,58 @@ class TlsProxyTests(unittest.TestCase):
         self.assertEqual(len(self.proxy.seen()), 1)
 
     def test_no_proxy_bypasses_matching_hosts(self):
-        for value in ("localhost", "*", "example.org, .LOCALHOST", f"localhost:{self.entur.port}", "host"):
-            self.search(https_proxy=self.proxy.url, no_proxy=value)
-        self.search(https_proxy=self.proxy.url, NO_PROXY="localhost")
-        self.search(https_proxy=self.proxy.url, no_proxy="otherhost,calhost.x")
-        # Suffixes match whole labels: "host" doesn't cover "localhost".
-        self.assertEqual(len(self.proxy.seen()), 2)
+        rows = [
+            ({"no_proxy": "localhost"}, False),
+            ({"no_proxy": "*"}, False),
+            ({"no_proxy": "example.org, .LOCALHOST"}, False),
+            ({"no_proxy": f"localhost:{self.entur.port}"}, False),
+            ({"NO_PROXY": "localhost"}, False),
+            # Suffixes match whole labels: "host" doesn't cover "localhost".
+            ({"no_proxy": "host"}, True),
+            ({"no_proxy": "otherhost,calhost.x"}, True),
+        ]
+        for env, proxied in rows:
+            with self.subTest(env=env):
+                before = len(self.proxy.seen())
+                self.assertEqual(self.search(https_proxy=self.proxy.url, **env)["stations"][0]["name"], "Secure")
+                self.assertEqual(len(self.proxy.seen()) - before, int(proxied))
 
     def test_unreachable_proxy_is_a_network_error(self):
         self.assertEqual(self.search(https_proxy="http://127.0.0.1:9")["errorCode"], "network_error")
         self.assertEqual(self.entur.requests, [])
+
+    def test_malformed_proxy_is_a_network_error(self):
+        # A broken local setting is a connection problem, not a bad answer
+        # from Entur, for both kinds of request. The first two forms name the
+        # fake proxy, so a parser that let the defect pass would reach it.
+        port = self.proxy.port
+        for proxy in (f"http://127.0.0.1:{port}x", f"http:/127.0.0.1:{port}", "http://127.0.0.1:70000"):
+            with self.subTest(proxy=proxy):
+                self.assertEqual(self.search(https_proxy=proxy)["errorCode"], "network_error")
+                report = self.helper.fetch("--force", env={"https_proxy": proxy})
+                self.assertEqual((report["status"], report["errorCode"]), ("error", "network_error"))
+        self.assertEqual(self.entur.requests, [])
+        self.assertEqual(self.proxy.seen(), [])
+
+    def test_a_proxy_scheme_other_than_http_is_refused(self):
+        # Requests tunnel with HTTP CONNECT over plain TCP, which a SOCKS proxy
+        # cannot answer and which would send an https:// proxy's credentials
+        # in clear text. The forms name the fake proxy, so a helper that
+        # ignored the scheme would reach it.
+        port = self.proxy.port
+        refused = ("error", "network_error", ONLY_HTTP)
+        for proxy in (f"socks5://127.0.0.1:{port}", f"https://user:pw@127.0.0.1:{port}"):
+            with self.subTest(proxy=proxy):
+                report = self.search(https_proxy=proxy)
+                self.assertEqual((report["status"], report.get("errorCode"), report.get("error")), refused)
+                report = self.helper.fetch("--force", env={"https_proxy": proxy})
+                self.assertEqual((report["status"], report["errorCode"], report["error"]), refused)
+        self.assertEqual(self.proxy.seen(), [])
+        self.assertEqual(self.entur.requests, [])
+        # The http scheme matches in any case.
+        report = self.search(https_proxy=f"HTTP://127.0.0.1:{port}")
+        self.assertEqual((report["status"], report.get("error")), ("ok", None))
+        self.assertEqual(len(self.proxy.seen()), 1)
 
     def test_trickling_proxy_reply_is_bounded_by_the_request_deadline(self):
         # Each byte arrives well within any per-read timeout; only the

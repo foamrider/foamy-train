@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offscreen on Omarchy 4.5 (the installed shell, or FOAMY_HOST_45): the bars
+"""Offscreen on the selected Omarchy shell: the bars
 of two monitors, built the way the host builds them (a window per screen from
 Variants, the widget in a Loader), share one TrainService. The leading bar's
 settings configure the service and it owns the foamy.train IPC target. When
@@ -14,9 +14,6 @@ import sys
 from pathlib import Path
 
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-# 4.5 is the installed shell (FOAMY_HOST_45 overrides it). Set before the
-# harness reads it.
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 import harness
 
@@ -89,7 +86,7 @@ ShellRoot {
 
 
 def main():
-    run = harness.Run("4.5", SHELL, plugin=PLUGIN, prefix="foamy-train-leader-")
+    run = harness.Run(harness.test_host(), SHELL, plugin=PLUGIN, prefix="foamy-train-leader-")
     # Nothing is fetched without a route; should a request still go out, the
     # non-loopback endpoint makes it fail before it connects.
     run.env["FOAMY_TRAIN_ENTUR_URL"] = "http://entur.invalid"

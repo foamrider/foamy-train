@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The real TrainService and helper offscreen on Omarchy 4.5 (foamy-kit
+"""The real TrainService and helper offscreen on Omarchy 4.5 or 4.6 (foamy-kit
 harness), with the network going down and up through the kit's fake
 NetworkManager (preview/fake_nm.py) on the run's private system bus, and the
 local fake Entur (tests/fake_entur.py) as the endpoint:
@@ -26,9 +26,6 @@ import time
 from pathlib import Path
 
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-# 4.5 is the installed shell (FOAMY_HOST_45 overrides it). Set before the
-# harness reads it.
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 import fake_nm
 import harness
@@ -129,7 +126,7 @@ def main():
     # Seven direct trains: the short search window is enough, one request per fetch.
     entur.fallback[API_PATH] = Reply(busy(base_time(20)))
     shell = SHELL.replace("ROUTE", json.dumps(ROUTE))
-    run = harness.Run("4.5", shell, plugin=PLUGIN, prefix="foamy-train-service-", system_bus="private")
+    run = harness.Run(harness.test_host(), shell, plugin=PLUGIN, prefix="foamy-train-service-", system_bus="private")
     run.env[ENDPOINT_ENV] = entur.url
     snooze = run.base / "home/.local/state/foamy-train/schedule-override.json"
     snooze.parent.mkdir(parents=True, exist_ok=True)

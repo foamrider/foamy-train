@@ -11,7 +11,7 @@ direction, the next train's, the route's and the cards' notices, Refresh
 and Choose stations), after the pointer moves onto a stop or inside the
 stop the keys came to none does, and a notice's icon keeps its colour
 either way. Last, the preview's menu states start from the popup as it
-opens, not from the state before. Runs on Omarchy 4.5 (the installed shell, or FOAMY_HOST_45).
+opens, not from the state before. Runs on the selected Omarchy shell.
   python3 tests/cursor.py
 """
 
@@ -20,9 +20,6 @@ import sys
 from pathlib import Path
 
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-# 4.5 is the installed shell (FOAMY_HOST_45 overrides it). Set before the
-# harness reads it.
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 import harness
 
@@ -251,7 +248,7 @@ ShellRoot {
 
 
 def main():
-    run = harness.Run("4.5", SHELL, plugin=PLUGIN, prefix="foamy-train-cursor-")
+    run = harness.Run(harness.test_host(), SHELL, plugin=PLUGIN, prefix="foamy-train-cursor-")
     run.run(timeout=60)
     oks = run.log.count("FOAMY OK")
     if run.ok:

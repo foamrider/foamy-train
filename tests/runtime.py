@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Offscreen runtime checks on Omarchy 4.5 (the installed shell, or
-FOAMY_HOST_45): two bar instances share one TrainService (leader configures
+"""Offscreen runtime checks on the selected Omarchy shell: two bar instances share one TrainService (leader configures
 it), the in-process `lock isLocked` probe pauses polling while locked, the route
 reaches the helper on stdin (never argv), popup demand switches the clock
 to seconds, settings saves keep the route, invalid values are refused and not
@@ -38,9 +37,6 @@ import time
 from pathlib import Path
 
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-# 4.5 is the installed shell (FOAMY_HOST_45 overrides it). Set before the
-# harness reads it.
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 import harness
 
@@ -899,7 +895,7 @@ ROUTE = {
 
 
 def main():
-    run = harness.Run("4.5", SHELL, plugin=PLUGIN, prefix="foamy-train-runtime-")
+    run = harness.Run(harness.test_host(), SHELL, plugin=PLUGIN, prefix="foamy-train-runtime-")
     # The harness gives qs a dead system bus, so NetworkManager is invisible
     # (on the real one the service would ask Entur two seconds later); the
     # non-loopback endpoint override makes any request that still goes out

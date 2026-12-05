@@ -6,8 +6,7 @@ the next train's information count as information), the popup's texts and
 cursor stops for normal, delayed, incidents, cancelled, offline, error,
 empty, loading, unconfigured, route notices, a long wait and an old update,
 that status texts and icons read at 4.5:1 on what they are drawn on, and
-that Entur text never renders as markup. Runs on Omarchy 4.5 (the installed
-shell, or FOAMY_HOST_45), in the kit's dark, dim-red and light themes.
+that Entur text never renders as markup. Runs on the selected Omarchy shell, in the kit's dark, dim-red and light themes.
   python3 tests/states.py
 """
 
@@ -16,9 +15,6 @@ import sys
 from pathlib import Path
 
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-# 4.5 is the installed shell (FOAMY_HOST_45 overrides it). Set before the
-# harness reads it.
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 import harness
 
@@ -397,7 +393,7 @@ ShellRoot {
 
 
 def check_theme(name, theme):
-    run = harness.Run("4.5", SHELL, plugin=PLUGIN, theme=theme, prefix="foamy-train-states-")
+    run = harness.Run(harness.test_host(), SHELL, plugin=PLUGIN, theme=theme, prefix="foamy-train-states-")
     run.run(timeout=60)
     oks = run.log.count("FOAMY OK")
     # Nothing here may start a process or reach a host command.
@@ -406,10 +402,10 @@ def check_theme(name, theme):
         run.ok = False
         print("host commands run: " + "; ".join(hosts))
     if run.ok:
-        print(f"4.5 {name}: {oks} checks passed")
+        print(f"{run.host_name} {name}: {oks} checks passed")
         run.cleanup()
         return True
-    print(f"4.5 {name}: FAILED (%d ok)\n" % oks + "\n".join(run.failures() or run.log.splitlines()[-30:]))
+    print(f"{run.host_name} {name}: FAILED (%d ok)\n" % oks + "\n".join(run.failures() or run.log.splitlines()[-30:]))
     print(f"log kept at {run.base}")
     return False
 

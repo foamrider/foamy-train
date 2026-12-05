@@ -183,10 +183,12 @@ def main():
         run.ok = False
     oks = run.log.count("FOAMY OK")
     if run.ok:
-        print(f"4.5: {oks} checks passed")
+        print(f"{run.host_name}: {oks} checks passed")
         run.cleanup()
         return 0
-    print(f"4.5: FAILED ({oks} ok)\n" + "\n".join(problems + (run.failures() or run.log.splitlines()[-30:])))
+    print(
+        f"{run.host_name}: FAILED ({oks} ok)\n" + "\n".join(problems + (run.failures() or run.log.splitlines()[-30:]))
+    )
     print(f"log kept at {run.base}")
     return 1
 

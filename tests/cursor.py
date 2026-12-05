@@ -255,10 +255,10 @@ def main():
     run.run(timeout=60)
     oks = run.log.count("FOAMY OK")
     if run.ok:
-        print(f"4.5: {oks} checks passed")
+        print(f"{run.host_name}: {oks} checks passed")
         run.cleanup()
         sys.exit(0)
-    print("4.5: FAILED (%d ok)\n" % oks + "\n".join(run.failures() or run.log.splitlines()[-30:]))
+    print(f"{run.host_name}: FAILED (%d ok)\n" % oks + "\n".join(run.failures() or run.log.splitlines()[-30:]))
     print(f"log kept at {run.base}")
     sys.exit(1)
 

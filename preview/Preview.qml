@@ -62,13 +62,13 @@ Item {
             moveRequested(0, 1)
             moveRequested(0, 1)
             moveRequested(0, 1)
-            activateRequested()
+            activateRequested(Qt.NoModifier)
           }
           // The ⋯ menu (Snooze, Settings), opened from the keyboard.
           if (preview.previewState.indexOf("menu") === 0) {
             moveRequested(0, 1)
             moveRequested(0, 1)
-            activateRequested()
+            activateRequested(Qt.NoModifier)
           }
         }
         Component.onCompleted: applyCursorState()

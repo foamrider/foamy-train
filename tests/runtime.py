@@ -350,10 +350,19 @@ ShellRoot {
     check(!s.loading && s.report.error === "Train request failed. Try Refresh.",
           "a request that can't start fails visibly: " + s.report.status + "/" + s.report.error)
     s.deadline = ["timeout", "--kill-after=2s", "18s"]
+    shell.before = shell.fetches
+    s.refresh(false, false)
+    // Both popups are closed. Only the explicit IPC request may bypass the
+    // lock when this poll finishes, even if another poll queues after it.
+    shell.locked = true
     IpcRegistry.call("foamy.train", "refresh", [])
-    when(function() { return !s.inFlight }, "the next request ends", step10)
+    s.refresh(false, false)
+    when(idle, "the poll and queued IPC refresh end", step10)
   }
   function step10() {
+    check(!s.demanded && shell.fetches - shell.before === 2 && s.statusProcess.command.indexOf("--force") >= 0,
+          "with both popups closed, queued IPC refresh starts one forced helper despite the lock")
+    shell.locked = false
     check(s.report.errorCode === "offline" && s.report.error !== "Train request failed. Try Refresh.",
           "the next request runs normally: " + s.report.errorCode)
     // A helper whose search reply lists more stations than the 8 asked for.

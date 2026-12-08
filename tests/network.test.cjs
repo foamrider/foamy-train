@@ -40,7 +40,7 @@ function fixture(lock) {
     route: { from: { id: "NSR:StopPlace:1", name: "One" }, to: { id: "NSR:StopPlace:2", name: "Two" } },
     pluginDir: "/fixture", helperUnavailable: false, FoamyNative, report: { status: "ready", updatedAt: 0 },
     language: "en", lookAheadHours: 24, lastAttempt: 0,
-    lockInProcess: false, queuedForce: null, Math, JSON, String, Date,
+    lockInProcess: false, queuedRefresh: null, Math, JSON, String, Date,
     Qt: { callLater(fn) { c.callLater.push(fn); } }, callLater: [],
     IpcResolver: { call: (context, t, m, a) => {
       assert.equal(JSON.stringify([t, m, a]), JSON.stringify(["lock", "isLocked", []]));
@@ -67,7 +67,7 @@ test("an unavailable helper (exit 126/127) is reported once and never retried", 
   c.statusProcess.running = false; c.finishFetch(127, true);
   assert.equal(c.helperUnavailable, true);
   assert.equal(c.report.error, FoamyNative.UNAVAILABLE_TEXT);
-  assert.equal(c.queuedForce, null);
+  assert.equal(c.queuedRefresh, null);
   assert.equal(c.pollTimer.running, false);
   c.refresh(true, true); c.retryNetworkRequest();
   assert.equal(c.statusProcess.running, false);
@@ -146,20 +146,29 @@ test("a fetch for a replaced route or setting is dropped", () => {
   assert.equal(c.report.status, "ready");
   assert.equal(c.callLater.length, 1);
 });
-test("a reconnect during an active worker queues one forced refresh", () => {
+test("queued polls, reconnects and explicit requests keep their lock and cache behavior", () => {
   const ok = JSON.stringify({ ...Model.blank("ok"), updatedAt: 1 });
-  const c = fixture(false); c.networkReady = true;
-  c.refresh(false, true);
-  const first = c.statusProcess.command;
-  assert.equal(first.includes("--force"), false);
-  // A forced reconnect refresh and a poll arrive while the helper runs.
-  c.refresh(true, false); c.refresh(false, false);
-  assert.equal(c.statusProcess.command, first, "no second helper while one runs");
-  finish(c, 0, ok).forEach(fn => fn());
-  assert.equal(c.statusProcess.running, true, "the queued refresh starts");
-  assert.ok(c.statusProcess.command.includes("--force"), "and it is forced");
-  finish(c, 0, ok).forEach(fn => fn());
-  assert.equal(c.statusProcess.running, false, "it ran once");
+  const poll = [false, false], reconnect = [true, false], popup = [false, true], ipc = [true, true];
+  // null means the lock probe should stop the queued fetch.
+  for (const [locked, requests, expectedForce] of [
+    [false, [poll], false], [true, [poll], null],
+    [false, [reconnect, poll], true], [true, [reconnect], null],
+    [true, [popup, poll], false], [true, [poll, ipc], true],
+    [true, [popup, reconnect], true], [true, [reconnect, popup], true],
+  ]) {
+    const label = JSON.stringify({ locked, requests });
+    const c = fixture(locked); c.networkReady = true;
+    c.refresh(false, true);
+    const first = c.statusProcess.command;
+    for (const request of requests) c.refresh(...request);
+    assert.equal(c.statusProcess.command, first, label + ": the active fetch keeps its command");
+    finish(c, 0, ok).forEach(fn => fn());
+    assert.equal(c.statusProcess.running, expectedForce !== null, label + ": queued fetch starts only when allowed");
+    if (expectedForce === null) continue;
+    assert.equal(c.statusProcess.command.includes("--force"), expectedForce, label + ": cache mode");
+    finish(c, 0, ok).forEach(fn => fn());
+    assert.equal(c.statusProcess.running, false, label + ": only one follow-up");
+  }
 });
 test("a locked session (in-process probe) skips Entur and keeps probing", () => {
   const c = fixture(true); c.networkReady = true;

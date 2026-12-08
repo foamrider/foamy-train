@@ -95,8 +95,9 @@ QtObject {
   property var report: Model.blank("loading")
   property int generation: 0
   property int requestedGeneration: 0
-  property bool pendingRefresh: false
-  property bool pendingForce: false
+  // Null means no queued request. A forced refresh takes priority over a poll.
+  property var queuedForce: null
+  readonly property bool pendingRefresh: queuedForce !== null
   property bool requestOffline: false
   property int networkRetries: 0
   property real lastAttempt: 0
@@ -158,8 +159,7 @@ QtObject {
     // shell.json is authoritative; discard results for a route that was replaced.
     generation++
     statusProcess.running = false
-    pendingRefresh = false
-    pendingForce = false
+    queuedForce = null
     try {
       var parsed = Model.route(JSON.parse(configuredRoute))
       report = Object.assign(Model.blank(parsed ? "ready" : "unconfigured"), {
@@ -200,8 +200,7 @@ QtObject {
     if (!canFetch())
       return
     if (statusProcess.running) {
-      pendingRefresh = true
-      pendingForce = pendingForce || force
+      queuedForce = queuedForce === true || force === true
       return
     }
     if (present || demanded)
@@ -300,17 +299,16 @@ QtObject {
   function helperFailed() {
     helperUnavailable = true
     resetNetworkRetry()
-    pendingRefresh = false
+    queuedForce = null
     pollTimer.stop()
     fail(FoamyNative.UNAVAILABLE_TEXT)
   }
 
   function drainRefresh() {
-    if (!pendingRefresh)
+    if (queuedForce === null)
       return
-    var force = pendingForce
-    pendingRefresh = false
-    pendingForce = false
+    var force = queuedForce
+    queuedForce = null
     refresh(force, false)
   }
 
@@ -332,7 +330,7 @@ QtObject {
   onPollIntervalChanged: schedule()
   onActiveChanged: if (!active) {
     generation++
-    pendingRefresh = false
+    queuedForce = null
     pollTimer.stop()
     networkRetry.stop()
     statusProcess.running = false
@@ -353,8 +351,7 @@ QtObject {
   onLiveChanged: if (configured && !live) {
     resetNetworkRetry()
     generation++
-    pendingRefresh = false
-    pendingForce = false
+    queuedForce = null
     statusProcess.running = false
   }
   onSessionLockedChanged: if (!sessionLocked)

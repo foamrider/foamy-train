@@ -38,14 +38,20 @@ function translationCalls(source) {
     for (let i = match.index + match[0].length; i < source.length && depth; i++) {
       const ch = source[i];
       if (quote) {
-        if (ch === '\\') text += ch + source[++i];
-        else if (ch !== quote) text += ch;
-        else {
-          if (quote === '"') keys.push(unquote(text));
-          quote = null;
-          text = '';
+        if (ch === '\\') {
+          text += ch + source[++i];
+          continue;
         }
-      } else if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+        if (ch !== quote) {
+          text += ch;
+          continue;
+        }
+        if (quote === '"') keys.push(unquote(text));
+        quote = null;
+        text = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') quote = ch;
       else if (ch === '(') depth++;
       else if (ch === ')') depth--;
     }

@@ -1,6 +1,8 @@
-const test=require('node:test');
-function loadPrefs(){const fs=require('node:fs'),vm=require('node:vm');const module={exports:{}};vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,'../kit/FoamyPrefs.js'),'utf8').replace(/^\.pragma library\s*$/m,''),{module,console});return module.exports}const assert=require('node:assert/strict');
-const Model=require('../Model.js'),Schema=require('../Preferences.js'),Prefs=loadPrefs();
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Model = require('../Model.js');
+const Schema = require('../Preferences.js');
+const Prefs = require('../kit/node-loader.cjs').load('FoamyPrefs');
 const Preferences={valid:(k,v)=>Prefs.valid(Schema.fields,k,v),value:(s,k)=>Prefs.value(Schema.fields,s,k)};
 test('preferences validate clock ranges and integers',()=>{
  assert.equal(Preferences.valid('scheduleMonday','23:00-24:00'),true);

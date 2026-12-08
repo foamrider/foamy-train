@@ -40,7 +40,7 @@ function fixture(lock) {
     route: { from: { id: "NSR:StopPlace:1", name: "One" }, to: { id: "NSR:StopPlace:2", name: "Two" } },
     pluginDir: "/fixture", helperUnavailable: false, FoamyNative, report: { status: "ready", updatedAt: 0 },
     language: "en", lookAheadHours: 24, lastAttempt: 0,
-    lockInProcess: false, pendingRefresh: false, pendingForce: false, Math, JSON, String, Date,
+    lockInProcess: false, queuedForce: null, Math, JSON, String, Date,
     Qt: { callLater(fn) { c.callLater.push(fn); } }, callLater: [],
     IpcResolver: { call: (context, t, m, a) => {
       assert.equal(JSON.stringify([t, m, a]), JSON.stringify(["lock", "isLocked", []]));
@@ -63,11 +63,11 @@ test("the native helper runs under the same timeout with the route on stdin", ()
 });
 test("an unavailable helper (exit 126/127) is reported once and never retried", () => {
   const c = fixture(false); c.networkReady = true;
-  c.refresh(true, true); c.pendingRefresh = true;
+  c.refresh(true, true); c.refresh(true, true);
   c.statusProcess.running = false; c.finishFetch(127, true);
   assert.equal(c.helperUnavailable, true);
   assert.equal(c.report.error, FoamyNative.UNAVAILABLE_TEXT);
-  assert.equal(c.pendingRefresh, false);
+  assert.equal(c.queuedForce, null);
   assert.equal(c.pollTimer.running, false);
   c.refresh(true, true); c.retryNetworkRequest();
   assert.equal(c.statusProcess.running, false);

@@ -42,7 +42,16 @@ Row {
   })
   // 4.6 reapplies its warning color on theme switches. On 4.5 the theme
   // may lack a yellow, but a delay must stay distinct from a cancellation.
-  readonly property color warning: Reflect.get(Commons.Color, "warning") ?? FoamyPalette.pick(["yellow", "color3", "bright_yellow", "color11", "orange"], "goldenrod")
+  readonly property color themeWarning: Reflect.get(Commons.Color, "warning") ?? FoamyPalette.pick(["yellow", "color3", "bright_yellow", "color11", "orange"], "goldenrod")
+  readonly property color warning: FoamyPalette.onSurface(themeWarning, Reflect.get(Commons.Color.bar, "background"))
+  // On 4.5 the old file watcher can lose the palette during a directory
+  // swap. The host applies shell.toml after the replacement is in place.
+  Connections {
+    target: "warning" in Commons.Color ? null : Commons.Color
+    function onThemeShellValuesChanged() {
+      Qt.callLater(FoamyPalette.colorsFile.reload)
+    }
+  }
   // The countdown color describes only the next train. Other affected departures use a notice marker.
   readonly property bool otherDelay: departures.some(function (d) {
     return !d.cancelled && d.delay > 0 && (!root.next || d.id !== root.next.id)

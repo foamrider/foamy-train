@@ -95,8 +95,9 @@ QtObject {
   property var report: Model.blank("loading")
   property int generation: 0
   property int requestedGeneration: 0
-  property bool pendingRefresh: false
-  property bool pendingForce: false
+  // Coalesce requests into one fetch, keeping cache bypass and user presence independently.
+  property var queuedRefresh: null
+  readonly property bool pendingRefresh: queuedRefresh !== null
   property bool requestOffline: false
   property int networkRetries: 0
   property real lastAttempt: 0
@@ -158,8 +159,7 @@ QtObject {
     // shell.json is authoritative; discard results for a route that was replaced.
     generation++
     statusProcess.running = false
-    pendingRefresh = false
-    pendingForce = false
+    queuedRefresh = null
     try {
       var parsed = Model.route(JSON.parse(configuredRoute))
       report = Object.assign(Model.blank(parsed ? "ready" : "unconfigured"), {
@@ -200,8 +200,10 @@ QtObject {
     if (!canFetch())
       return
     if (statusProcess.running) {
-      pendingRefresh = true
-      pendingForce = pendingForce || force
+      queuedRefresh = {
+        force: force === true || queuedRefresh?.force === true,
+        present: present === true || queuedRefresh?.present === true
+      }
       return
     }
     if (present || demanded)
@@ -300,18 +302,17 @@ QtObject {
   function helperFailed() {
     helperUnavailable = true
     resetNetworkRetry()
-    pendingRefresh = false
+    queuedRefresh = null
     pollTimer.stop()
     fail(FoamyNative.UNAVAILABLE_TEXT)
   }
 
   function drainRefresh() {
-    if (!pendingRefresh)
+    if (queuedRefresh === null)
       return
-    var force = pendingForce
-    pendingRefresh = false
-    pendingForce = false
-    refresh(force, false)
+    var request = queuedRefresh
+    queuedRefresh = null
+    refresh(request.force, request.present)
   }
 
   function statusObject() {
@@ -332,7 +333,7 @@ QtObject {
   onPollIntervalChanged: schedule()
   onActiveChanged: if (!active) {
     generation++
-    pendingRefresh = false
+    queuedRefresh = null
     pollTimer.stop()
     networkRetry.stop()
     statusProcess.running = false
@@ -353,8 +354,7 @@ QtObject {
   onLiveChanged: if (configured && !live) {
     resetNetworkRetry()
     generation++
-    pendingRefresh = false
-    pendingForce = false
+    queuedRefresh = null
     statusProcess.running = false
   }
   onSessionLockedChanged: if (!sessionLocked)

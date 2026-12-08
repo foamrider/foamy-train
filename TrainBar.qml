@@ -40,8 +40,9 @@ Row {
   readonly property bool hasDelay: departures.some(function (d) {
     return !d.cancelled && d.delay > 0
   })
-  // Theme yellow on the bar surface (the bar has its own background).
-  readonly property color warning: FoamyPalette.warning
+  // 4.6 reapplies its warning color on theme switches. On 4.5 the theme
+  // may lack a yellow, but a delay must stay distinct from a cancellation.
+  readonly property color warning: Reflect.get(Commons.Color, "warning") ?? FoamyPalette.pick(["yellow", "color3", "bright_yellow", "color11", "orange"], "goldenrod")
   // The countdown color describes only the next train. Other affected departures use a notice marker.
   readonly property bool otherDelay: departures.some(function (d) {
     return !d.cancelled && d.delay > 0 && (!root.next || d.id !== root.next.id)

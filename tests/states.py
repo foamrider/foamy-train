@@ -13,6 +13,7 @@ that Entur text never renders as markup. Runs on the selected Omarchy shell, in 
 import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
 sys.path.insert(0, str(KIT / "preview"))
@@ -24,6 +25,7 @@ SHELL = r"""
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import "harness"
 import "plugin" as Train
 import "plugin/kit"
@@ -91,8 +93,18 @@ ShellRoot {
   // cursor checks in ink() wait (for the cursor fill to fade in).
   Component.onCompleted: wait.waitFor(function() { return shell.view && shell.view.stops.length === 3 }, 15000, function(ok) {
     if (!ok) return done()
+    if (Quickshell.env("FOAMY_TEST_BAR_PALETTE")) {
+      showBar(Fixtures.report("incidents").departures, {})
+      var warning = find(bar, "barCountdown").color
+      if (Quickshell.env("FOAMY_TEST_BAR_PALETTE") === "base24")
+        check(Qt.colorEqual(warning, "#e1b54e"), "a delayed countdown uses the theme's color3 yellow")
+      else
+        check(warning.hsvHue >= 0.09 && warning.hsvHue <= 0.18 && warning.hsvSaturation > 0.25, "a missing warning color still gives an amber countdown: " + warning)
+      check(Qt.colorEqual(find(bar, "barNotice").color, "#da4358"), "a cancellation stays red beside the delayed countdown")
+      return done()
+    }
     barStates(); popupStates()
-    ink(function() { markup(); done() })
+    ink(function() { markup(); themeSwitch(); done() })
   }, "the popup body lays out its stops")
   function done() {
     console.log("FOAMY DONE")
@@ -149,6 +161,14 @@ ShellRoot {
             "bar, " + row[0] + ": countdown '" + shown.countdown + "'" + (shown.late ? " (late)" : "") + ", marker '" + shown.marker
             + "'; expected '" + row[3] + "'" + (row[4] ? " (late)" : "") + ", marker '" + row[5] + "'")
     }
+  }
+  function themeSwitch() {
+    if (!("warning" in Commons.Color)) return
+    // The shell reapplies its palette when a theme directory is replaced.
+    Commons.Color.loadColors("color3 = '#e1b54e'\ncolor1 = '#da4358'")
+    showBar(Fixtures.report("incidents").departures, {})
+    check(Qt.colorEqual(find(bar, "barCountdown").color, "#e1b54e"), "a delay follows the shell's warning yellow after a theme switch")
+    check(Qt.colorEqual(find(bar, "barNotice").color, "#da4358"), "a concurrent cancellation keeps its red marker")
   }
 
   function show(state, change) {
@@ -392,8 +412,9 @@ ShellRoot {
 """
 
 
-def check_theme(name, theme):
+def check_theme(name, theme, *, bar_palette=""):
     run = harness.Run(harness.test_host(), SHELL, plugin=PLUGIN, theme=theme, prefix="foamy-train-states-")
+    run.env["FOAMY_TEST_BAR_PALETTE"] = bar_palette
     run.run(timeout=60)
     oks = run.log.count("FOAMY OK")
     # Nothing here may start a process or reach a host command.
@@ -421,6 +442,11 @@ def main():
         ("light", "light"),
     ]
     results = [check_theme(name, theme) for name, theme in themes]
+    with TemporaryDirectory(prefix="foamy-train-colors-") as tmp:
+        theme = Path(tmp) / "colors.toml"
+        for name, colors in [("base24", 'color3 = "#e1b54e"\n'), ("missing-yellow", "")]:
+            theme.write_text('red = "#da4358"\n' + colors)
+            results.append(check_theme(name, str(theme), bar_palette=name))
     sys.exit(0 if all(results) else 1)
 
 
